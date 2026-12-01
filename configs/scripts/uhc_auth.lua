@@ -30,6 +30,52 @@ local ALLOWED_PREFIXES = {
   "runtimes-inventory-operator/",
 }
 
+-- Longest response body recorded in an audit signal. Matches the audit
+-- package's MaxMetadataValueLength, which truncates to the same bound anyway;
+-- cutting here keeps the oversized string out of the signal entirely.
+local MAX_BODY_LENGTH = 256
+
+-- audit_uhc_failure records a structured audit signal for a failed cluster
+-- authentication. classification distinguishes the cause ("http_error",
+-- "decode_error", "invalid_response", "missing_org_id"); dependency_status
+-- carries the OCM HTTP status when there was a response, and response_body
+-- the payload, truncated to MAX_BODY_LENGTH.
+--
+-- Only failures after the OCM call are recorded. A credential this validator
+-- simply does not own (non-matching User-Agent, no Bearer prefix) is ordinary
+-- chain fall-through, not a failure, and auditing it would be noise.
+local function audit_uhc_failure(classification, reason_code, cluster_id, dependency_status, response_body)
+  local record = {
+    source = "validator",
+    operation = "cluster_authentication",
+    outcome = "failure",
+  }
+  if classification ~= nil and classification ~= "" then
+    record.classification = classification
+  end
+  if reason_code ~= nil and reason_code ~= "" then
+    record.reason_code = reason_code
+  end
+  local metadata = {}
+  local has_metadata = false
+  if cluster_id ~= nil and cluster_id ~= "" then
+    metadata.cluster_id = cluster_id
+    has_metadata = true
+  end
+  if dependency_status ~= nil then
+    metadata.dependency_status = tostring(dependency_status)
+    has_metadata = true
+  end
+  if response_body ~= nil and response_body ~= "" then
+    metadata.response_body = string.sub(response_body, 1, MAX_BODY_LENGTH)
+    has_metadata = true
+  end
+  if has_metadata then
+    record.metadata = metadata
+  end
+  audit.record(record)
+end
+
 local function is_allowed_operator(agent)
   for i = 1, #ALLOWED_PREFIXES do
     local prefix = ALLOWED_PREFIXES[i]
@@ -108,20 +154,29 @@ function validate(input)
   })
 
   if response == nil then
+    audit_uhc_failure("http_error", "dependency_failure", cluster_id)
     error("OCM current_account call failed: " .. (err or "unknown error"))
   end
 
   if response.status ~= 200 then
+    audit_uhc_failure("http_error", "credential_invalid", cluster_id, response.status, response.body)
     return nil
   end
 
   local account = json.decode(response.body)
-  if account == nil or account.organization == nil then
+  if account == nil then
+    audit_uhc_failure("decode_error", "dependency_failure", cluster_id, response.status, response.body)
+    return nil
+  end
+
+  if account.organization == nil then
+    audit_uhc_failure("invalid_response", "dependency_failure", cluster_id, response.status, response.body)
     return nil
   end
 
   local org_id = account.organization.external_id
   if org_id == nil or org_id == "" or org_id == "null" then
+    audit_uhc_failure("missing_org_id", "credential_invalid", cluster_id, response.status, response.body)
     return nil
   end
 

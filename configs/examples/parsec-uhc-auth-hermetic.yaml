@@ -15,9 +15,17 @@ server:
   http_port: 8080
 
 observability:
-  type: logging
+  type: composite
   log_level: debug
   log_format: json
+  # Metadata keys audit.record() may emit. Keys not listed are stripped.
+  audit_metadata_keys:
+    - "cluster_id"
+    - "dependency_status"
+    - "response_body"
+  observers:
+    - type: audit
+    - type: logging
 
 trust_domain: "parsec.example.com"
 
