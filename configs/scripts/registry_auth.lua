@@ -30,11 +30,61 @@
 local PRINCIPAL_REGISTRY_SERVICE_ACCOUNT = "registry_service_account"
 local PRINCIPAL_SERVICE_ACCESS_TOKEN = "service_access_token"
 
+-- Longest response body recorded in an audit signal. Matches the audit
+-- package's MaxMetadataValueLength, which truncates to the same bound anyway;
+-- cutting here keeps the oversized string out of the signal entirely.
+local MAX_BODY_LENGTH = 256
+
 local function string_claim(value)
   if type(value) ~= "string" or value == "" then
     return nil
   end
   return value
+end
+
+-- audit_registry emits the generic audit signal for a terminal registry
+-- authentication outcome. reason_code is omitted for "success".
+-- classification is the sub-reason distinguishing causes (e.g.
+-- "credential_rejected", "unsupported_principal_type") without changing the
+-- top-level reason_code used for alerting.
+--
+-- Only outcomes reached after the credential is recognised as ours are
+-- recorded. An empty username or password is ordinary chain fall-through,
+-- not a failure, and auditing it would be noise.
+local function audit_registry(outcome, reason_code, classification, principal_type, dependency_status, response_body)
+  local record = {
+    source = "validator",
+    operation = "registry_authentication",
+    outcome = outcome,
+  }
+  if reason_code ~= nil and reason_code ~= "" then
+    record.reason_code = reason_code
+  end
+  if classification ~= nil and classification ~= "" then
+    record.classification = classification
+  end
+
+  local metadata = {}
+  local has_metadata = false
+  if principal_type ~= nil and principal_type ~= "" then
+    metadata.principal_type = principal_type
+    has_metadata = true
+  end
+  if dependency_status ~= nil then
+    metadata.dependency_status = tostring(dependency_status)
+    has_metadata = true
+  end
+  -- Carries CRA's errors array on a rejection, which is the only place the
+  -- reason for a denial is stated.
+  if response_body ~= nil and response_body ~= "" then
+    metadata.response_body = string.sub(response_body, 1, MAX_BODY_LENGTH)
+    has_metadata = true
+  end
+  if has_metadata then
+    record.metadata = metadata
+  end
+
+  audit.record(record)
 end
 
 -- Derives the subject of a registry_service_account from the presented
@@ -81,35 +131,39 @@ function validate(input)
   })
 
   if response == nil then
+    audit_registry("failure", "dependency_failure", "http_error")
     error("registry service call failed: " .. (err or "unknown error"))
   end
 
   -- Rejected credentials arrive as 403 {"errors":[...]}. The body names the
   -- reason but does not change the outcome, so every non-200 is a rejection.
-  -- TODO: audit: report the errors array from CRA on 403
+  -- The body travels on the signal so the errors array is recoverable.
   if response.status ~= 200 then
+    audit_registry("failure", "credential_invalid", "credential_rejected", nil, response.status, response.body)
     return nil
   end
 
   local auth_resp = json.decode(response.body)
   if auth_resp == nil then
-    -- TODO: audit: bad response from CRA, internal service error
+    audit_registry("failure", "dependency_failure", "decode_error", nil, response.status, response.body)
     return nil
   end
 
   -- Defensive: errors alongside a 200 is not a successful authentication.
   if auth_resp.errors ~= nil then
+    audit_registry("failure", "dependency_failure", "errors_in_success_response", nil, response.status, response.body)
     return nil
   end
 
   local principal = auth_resp.principal
   if principal == nil or principal.attributes == nil then
-    -- TODO: audit: bad response from CRA, internal service error
+    audit_registry("failure", "dependency_failure", "invalid_response", nil, response.status, response.body)
     return nil
   end
 
-  local principal_type = principal.type
+  local principal_type = string_claim(principal.type)
   local subject
+  local success_classification
   local claims = {
     principal_type = principal_type
   }
@@ -121,11 +175,28 @@ function validate(input)
 
   if principal_type == PRINCIPAL_REGISTRY_SERVICE_ACCOUNT then
     subject = registry_service_account_subject(username)
+    if subject == nil then
+      -- The username failed username_pattern or carried no "<org_id>|"
+      -- prefix: a malformed credential, not a misbehaving dependency.
+      audit_registry("failure", "credential_malformed", "username_unparseable", principal_type)
+      return nil
+    end
   elseif principal_type == PRINCIPAL_SERVICE_ACCESS_TOKEN then
     subject = string_claim(principal.attributes.preferred_username)
+    if subject == nil then
+      -- CRA authenticated the principal but did not say who it is.
+      audit_registry("failure", "dependency_failure", "missing_preferred_username", principal_type)
+      return nil
+    end
+
     local client_id = string_claim(principal.attributes.client_id)
     if client_id ~= nil then
       claims.client_id = client_id
+    else
+      -- Deliberately not fatal: the envelope carries an empty client_id
+      -- rather than failing the request. Classifying the success keeps the
+      -- gap visible without booking it as a failure.
+      success_classification = "missing_client_id"
     end
 
     local sub = string_claim(principal.sub)
@@ -133,18 +204,11 @@ function validate(input)
       claims.sub = sub
     end
   else
-    -- TODO: audit error, bad response from CRA, unsupported principal type, internal service error
+    audit_registry("failure", "dependency_failure", "unsupported_principal_type", principal_type)
     return nil
   end
 
-  -- registry_service_account: the username failed username_pattern or carried
-  -- no "<org_id>|" prefix -- today's bad-config / malformed-username rejection.
-  -- service_access_token: the response omitted preferred_username.
-  if subject == nil then
-    return nil
-  end
-
-  -- TODO: audit success
+  audit_registry("success", nil, success_classification, principal_type)
 
   return {
     subject = subject,

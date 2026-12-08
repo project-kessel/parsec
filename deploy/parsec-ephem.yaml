@@ -29,6 +29,8 @@ objects:
             - "employee_account_number"
             - "employee_org_id"
             - "dependency_status"
+            - "principal_type"
+            - "response_body"
           # Validated claims copied into subject.attributes / actor.attributes.
           # The first claim holding a non-empty string wins; dots reach nested claims.
           audit_principal_claims:

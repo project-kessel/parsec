@@ -147,6 +147,31 @@ The `username_pattern` config validates the raw username before parsing. The def
 
 Parsing the username at all is interim: the endpoint does not yet return `preferred_username` for `registry_service_account` principals ([CIAM-12956](https://redhat.atlassian.net/browse/CIAM-12956)). Once it does, `username_pattern` and the pipe-splitting can both go away.
 
+### Audit Signals
+
+The script emits one `audit.record()` signal per terminal outcome, with `source: "validator"` and `operation: "registry_authentication"`. Without these the only output is a bare `ErrInvalidToken`, which cannot distinguish rejected credentials from a misbehaving CRA.
+
+| Outcome | `reason_code` | `classification` | When |
+|---------|---------------|------------------|------|
+| `failure` | `dependency_failure` | `http_error` | `http.post` returned no response (also raises a Lua `error()`) |
+| `failure` | `credential_invalid` | `credential_rejected` | non-200 from CRA — the ordinary 403 rejection |
+| `failure` | `dependency_failure` | `decode_error` | response body is not JSON |
+| `failure` | `dependency_failure` | `errors_in_success_response` | `errors` array on a 200 |
+| `failure` | `dependency_failure` | `invalid_response` | no `principal`, or no `principal.attributes` |
+| `failure` | `dependency_failure` | `unsupported_principal_type` | `principal.type` is neither known type |
+| `failure` | `credential_malformed` | `username_unparseable` | registry service account username failed `username_pattern` or had no pipe |
+| `failure` | `dependency_failure` | `missing_preferred_username` | service access token response omitted `preferred_username` |
+| `success` | — | — | credential authenticated |
+| `success` | — | `missing_client_id` | authenticated, but CRA omitted `client_id` for a service access token |
+
+**Metadata:** `principal_type` once the principal is known; `dependency_status` and `response_body` (truncated to 256 bytes) on failures that have an HTTP response. `response_body` is what carries CRA's `errors` array, which is the only statement of *why* a credential was rejected.
+
+A missing `client_id` is classified on the **success** signal rather than emitted as a failure — the request does succeed, and booking it as a failure would distort failure metrics while still leaving the gap invisible.
+
+Empty username or password is **not** audited: that is ordinary credential-chain fall-through, not an authentication failure, and recording it would add a signal to every unrelated request carrying an `Authorization` header.
+
+**Metadata allowlist:** `principal_type` and `response_body` must appear in `observability.audit_metadata_keys` or the reporter silently strips them. They are declared in `configs/parsec.yaml`, both registry-auth examples, and `deploy/parsec-ephem.yaml`.
+
 ### Caching
 
 Successful validations are cached to avoid repeated calls to the registry service. Caching is split into two layers:
