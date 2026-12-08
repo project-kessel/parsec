@@ -103,7 +103,9 @@ objects:
         // Reserve fail() for mapping/system failures (Internal).
         //
         // Supports:
-        //   - Registry Auth tokens (issuer is "container-registry-authorizer(.stage).api.redhat.com")
+        //   - Registry Auth tokens (issuer is "container-registry-authorizer(.stage).api.redhat.com";
+        //     claims.principal_type selects User for "registry_service_account" or
+        //     ServiceAccount for "service_access_token")
         //   - Service Account tokens (preferred_username starts with "service-account-")
         //   - Console API tokens (scope contains "api.console")
         //   - RHSM API tokens (audience contains "rhsm-api")
@@ -111,22 +113,44 @@ objects:
         //
         // Based on: https://github.com/RedHatInsights/insights-3scale
 
-        has(subject.issuer) && subject.issuer.contains("container-registry-authorizer") && subject.issuer.contains("api.redhat.com") ? {
-          "identity": {
-            "auth_type": "registry-auth",
-            "org_id": has(subject.claims) && has(subject.claims.org_id) ? subject.claims.org_id : "",
-            "type": "User",
-            "user": {
-              "username": has(subject.subject) ? subject.subject : ""
+        has(subject.issuer) && subject.issuer.contains("container-registry-authorizer") && subject.issuer.contains("api.redhat.com") ? (
+          // The authenticator reports which principal it recognised; a
+          // service_access_token is a Red Hat service account, everything else
+          // (registry_service_account) is the registry login we have always accepted.
+          has(subject.claims) && has(subject.claims.principal_type) && subject.claims.principal_type == "service_access_token" ? {
+            "identity": {
+              "auth_type": "registry-auth",
+              "org_id": has(subject.claims.org_id) ? subject.claims.org_id : "",
+              "type": "ServiceAccount",
+              "service_account": {
+                "username": has(subject.subject) ? subject.subject : "",
+                "client_id": has(subject.claims.client_id) ? subject.claims.client_id : "",
+                "user_id": has(subject.claims.sub) ? subject.claims.sub : ""
+              },
+              "internal": {
+                "org_id": has(subject.claims.org_id) ? subject.claims.org_id : "",
+                "cross_access": false,
+                "auth_time": now_ms()
+              }
             },
-            "internal": {
+            "entitlements": {}
+          } : {
+            "identity": {
+              "auth_type": "registry-auth",
               "org_id": has(subject.claims) && has(subject.claims.org_id) ? subject.claims.org_id : "",
-              "cross_access": false,
-              "auth_time": now_ms()
-            }
-          },
-          "entitlements": {}
-        } : (
+              "type": "User",
+              "user": {
+                "username": has(subject.subject) ? subject.subject : ""
+              },
+              "internal": {
+                "org_id": has(subject.claims) && has(subject.claims.org_id) ? subject.claims.org_id : "",
+                "cross_access": false,
+                "auth_time": now_ms()
+              }
+            },
+            "entitlements": {}
+          }
+        ) : (
         has(subject.claims) && has(subject.claims.impersonated) && subject.claims.impersonated == true
           ? invalidSubject("impersonated tokens are not accepted")
         : (

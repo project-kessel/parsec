@@ -47,17 +47,20 @@ exchange_server:
 
 # Fixtures replace real HTTP calls with canned responses
 fixtures:
-  # Registry auth service fixture — grants pull access for any credentials
+  # Registry auth service fixture — authenticates any credentials as the
+  # registry service account from the usage example above ("123|alice").
+  # Swap in the service_access_token body below to exercise the other principal.
   - type: http_rule
     request:
       method: POST
-      url: "https://example.container-registry-authorizer.stage.api.redhat.com/v1/authorization"
+      url: "https://example.container-registry-authorizer.stage.api.redhat.com/v1/authentication"
       url_type: exact
     response:
       status: 200
       headers:
         Content-Type: application/json
-      body: '{"access":{"pull":"granted"}}'
+      body: '{"principal":{"type":"registry_service_account","username":"123|alice","attributes":{"org_id":"123"}}}'
+      # body: '{"principal":{"type":"service_access_token","sub":"bf7a56ae-907f-4b96-85fc-4b7c3cee8eee","username":"|service-account-83c9c629-3d7c-468f-83ee-2117c51b0207","attributes":{"org_id":"12510751","client_id":"83c9c629-3d7c-468f-83ee-2117c51b0207","preferred_username":"service-account-83c9c629-3d7c-468f-83ee-2117c51b0207"}}}'
 
 # Credential sources — basic auth first, then bearer fallback
 credential_sources:
@@ -74,7 +77,7 @@ trust_store:
       script_file: ./configs/scripts/registry_auth.lua
       credential_types: ["basic_auth"]
       config:
-        registry_url: "https://example.container-registry-authorizer.stage.api.redhat.com/v1/authorization"
+        registry_url: "https://example.container-registry-authorizer.stage.api.redhat.com/v1/authentication"
         trust_domain: "registry.example.com"
         username_pattern: "^%d*|.+"
       caching:

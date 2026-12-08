@@ -82,7 +82,7 @@ trust_store:
       credential_types: ["basic_auth"]
       http_client: registry-mtls
       config:
-        registry_url: "https://container-registry-authorizer.stage.api.redhat.com/v1/authorization"
+        registry_url: "https://container-registry-authorizer.stage.api.redhat.com/v1/authentication"
         trust_domain: "registry.redhat.com"
         username_pattern: "^%d*|.+"
       caching:
