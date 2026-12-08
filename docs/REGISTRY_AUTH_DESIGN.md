@@ -154,7 +154,8 @@ The script emits one `audit.record()` signal per terminal outcome, with `source:
 | Outcome | `reason_code` | `classification` | When |
 |---------|---------------|------------------|------|
 | `failure` | `dependency_failure` | `http_error` | `http.post` returned no response (also raises a Lua `error()`) |
-| `failure` | `credential_invalid` | `credential_rejected` | non-200 from CRA — the ordinary 403 rejection |
+| `failure` | `credential_invalid` | `credential_rejected` | HTTP 401 or 403 from CRA — the ordinary rejection |
+| `failure` | `dependency_failure` | `http_error` | any other non-200 (5xx outage, unexpected 4xx) |
 | `failure` | `dependency_failure` | `decode_error` | response body is not JSON |
 | `failure` | `dependency_failure` | `errors_in_success_response` | `errors` array on a 200 |
 | `failure` | `dependency_failure` | `invalid_response` | no `principal`, or no `principal.attributes` |
@@ -165,6 +166,8 @@ The script emits one `audit.record()` signal per terminal outcome, with `source:
 | `success` | — | `missing_client_id` | authenticated, but CRA omitted `client_id` for a service access token |
 
 **Metadata:** `principal_type` once the principal is known; `dependency_status` and `response_body` (truncated to 256 bytes) on failures that have an HTTP response. `response_body` is what carries CRA's `errors` array, which is the only statement of *why* a credential was rejected.
+
+Authentication is rejected on **any** non-200, but only an explicit 401/403 is the credential's fault. A CRA outage has to carry `reason_code: dependency_failure`, because that is what the dependency-event selector keys on (see the request-record mapping table in `configs/README.md`); classifying a 5xx as `credential_invalid` would hide the outage behind a flood of apparent authentication failures.
 
 A missing `client_id` is classified on the **success** signal rather than emitted as a failure — the request does succeed, and booking it as a failure would distort failure metrics while still leaving the gap invisible.
 

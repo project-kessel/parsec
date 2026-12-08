@@ -135,11 +135,18 @@ function validate(input)
     error("registry service call failed: " .. (err or "unknown error"))
   end
 
-  -- Rejected credentials arrive as 403 {"errors":[...]}. The body names the
-  -- reason but does not change the outcome, so every non-200 is a rejection.
+  -- Rejected credentials arrive as 403 {"errors":[...]}. Authentication is
+  -- rejected on any non-200, but only an explicit auth rejection is the
+  -- credential's fault: a 5xx is CRA failing, and has to carry
+  -- dependency_failure so the dependency-event selector sees the outage
+  -- (see configs/README.md) instead of booking it as a bad credential.
   -- The body travels on the signal so the errors array is recoverable.
   if response.status ~= 200 then
-    audit_registry("failure", "credential_invalid", "credential_rejected", nil, response.status, response.body)
+    if response.status == 401 or response.status == 403 then
+      audit_registry("failure", "credential_invalid", "credential_rejected", nil, response.status, response.body)
+    else
+      audit_registry("failure", "dependency_failure", "http_error", nil, response.status, response.body)
+    end
     return nil
   end
 

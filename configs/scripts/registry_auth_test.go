@@ -107,6 +107,26 @@ func TestRegistryAuth_AuditsRejections(t *testing.T) {
 			classification: "credential_rejected", reasonCode: auditctx.ReasonCredentialInvalid, wantBody: true,
 		},
 		{
+			name: "unauthorized", username: "543213|asdf", status: 401, body: invalidCredentialsBody,
+			classification: "credential_rejected", reasonCode: auditctx.ReasonCredentialInvalid, wantBody: true,
+		},
+		// A CRA outage must not be booked as a bad credential: the
+		// dependency-event selector keys on reason_code dependency_failure,
+		// so classifying a 5xx as credential_invalid hides the outage behind
+		// a flood of apparent authentication failures.
+		{
+			name: "service unavailable", username: "543213|asdf", status: 503, body: `upstream unavailable`,
+			classification: "http_error", reasonCode: auditctx.ReasonDependencyFailure, wantBody: true,
+		},
+		{
+			name: "server error", username: "543213|asdf", status: 500, body: `{}`,
+			classification: "http_error", reasonCode: auditctx.ReasonDependencyFailure, wantBody: true,
+		},
+		{
+			name: "bad request", username: "543213|asdf", status: 400, body: `{}`,
+			classification: "http_error", reasonCode: auditctx.ReasonDependencyFailure, wantBody: true,
+		},
+		{
 			name: "undecodable body", username: "543213|asdf", status: 200, body: `not json`,
 			classification: "decode_error", reasonCode: auditctx.ReasonDependencyFailure, wantBody: true,
 		},
@@ -438,6 +458,15 @@ func TestRegistryAuth_Rejections(t *testing.T) {
 			password: "wrong",
 			status:   403,
 			body:     invalidCredentialsBody,
+		},
+		{
+			// Classified as a dependency failure, but still a rejection:
+			// an unreachable CRA must never authenticate anyone.
+			name:     "service unavailable",
+			username: "543213|asdf",
+			password: "thing",
+			status:   503,
+			body:     `upstream unavailable`,
 		},
 		{
 			name:     "errors alongside a 200",
