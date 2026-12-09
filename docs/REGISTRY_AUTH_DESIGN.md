@@ -2,9 +2,38 @@
 
 ## Overview
 
-Registry auth extends parsec's credential system to authenticate users via HTTP Basic Auth against an external container registry authorization service. It adds a `BasicAuthCredentialSource` for credential extraction and a Lua validator script for validation, reusing the same `CredentialSource` / trust store / CEL mapper pipeline as bearer tokens.
+Registry auth extends parsec's credential system to authenticate users via HTTP Basic Auth against an external container registry authentication service. It adds a `BasicAuthCredentialSource` for credential extraction and a Lua validator script for validation, reusing the same `CredentialSource` / trust store / CEL mapper pipeline as bearer tokens.
 
-The external registry service is a POST endpoint that accepts `{"credentials":{"username":"...","password":"..."}}` and returns `{"access":{"pull":"granted"}}` on success.
+The external registry service is a POST endpoint (`/v1/authentication`) that accepts `{"credentials":{"username":"...","password":"..."}}` and returns the authenticated principal on success.
+
+### Principal Types
+
+The response names *who* authenticated rather than returning an access decision. Two principal types are recognised:
+
+**`registry_service_account`** — a registry login of the form `<org_id>|<name>`. This is the identity the predecessor endpoint (`/v1/authorization`) granted pull access to, and its handling is unchanged.
+
+```json
+{"principal":{"type":"registry_service_account","username":"543213|asdf",
+              "attributes":{"org_id":"543213"}}}
+```
+
+**`service_access_token`** — a Red Hat service account.
+
+```json
+{"principal":{"type":"service_access_token","sub":"bf7a56ae-907f-4b96-85fc-4b7c3cee8eee",
+              "username":"|service-account-83c9c629-3d7c-468f-83ee-2117c51b0207",
+              "attributes":{"org_id":"12510751",
+                            "client_id":"83c9c629-3d7c-468f-83ee-2117c51b0207",
+                            "preferred_username":"service-account-83c9c629-3d7c-468f-83ee-2117c51b0207"}}}
+```
+
+Rejected credentials come back as `403` with an errors array, the same rejection the predecessor expressed as `access.pull != "granted"`:
+
+```json
+{"errors":[{"error":"invalid_credentials"}]}
+```
+
+An unrecognised `principal.type` is rejected: parsec cannot tell what identity it would be asserting.
 
 ## End-to-End Flow
 
@@ -24,16 +53,20 @@ Envoy CheckRequest (Authorization: Basic <base64>)
 [CacheableLuaValidator.Validate]
   - Checks cache using key derived from validate_cache_key() → returns cached Result on hit
   - Runs validate() in Lua sandbox:
-    - Checks username against Lua pattern
     - POSTs credentials to registry service via named HTTP client (mTLS)
-    - Verifies access.pull == "granted"
-    - Parses "org_id|username" format
-  - Returns trust.Result with org_id claim (when present)
+    - Rejects non-200 responses, and 200s carrying an errors array
+    - Switches on principal.type:
+        registry_service_account → subject parsed from "org_id|username"
+                                   (after the username_pattern check)
+        service_access_token     → subject from attributes.preferred_username
+  - Returns trust.Result with a principal_type claim, org_id when present,
+    and client_id / sub for service access tokens
   |
   v
 [CEL Claim Mapper]
   - Detects registry auth via:
       subject.issuer.contains(<configured registry service url>)
+  - Branches on claims.principal_type to pick the identity type
   - Maps claims into x-rh-identity envelope
   |
   v
@@ -67,18 +100,20 @@ Returns `nil, nil` when the header is absent or the scheme is not Basic, allowin
 
 ### Lua Validator Script (`registry_auth.lua`)
 
-Validates `BasicAuthCredential` by calling an external registry authorization service over HTTPS. The script runs inside parsec's Lua sandbox with access to `config`, `json`, and `http` modules.
+Validates `BasicAuthCredential` by calling an external registry authentication service over HTTPS. The script runs inside parsec's Lua sandbox with access to `config`, `json`, and `http` modules.
 
 **`validate(input)` steps:**
-1. Read `registry_url`, `trust_domain`, `username_pattern` from `config.get()`
-2. Reject empty username or password (return `nil`)
-3. Match username against Lua pattern if `username_pattern` is configured
-4. Parse username as `org_id|username` or `|username` (split on first `|`); reject if pipe is missing or parsed username is empty (return `nil`)
-5. POST `{"credentials":{"username":"...","password":"..."}}` to registry URL via `http.post()`
-6. Error if response is nil (raises Lua `error()`, propagates as a Go error)
-7. Reject non-200 status codes (return `nil`)
-8. Parse JSON response, verify `access.pull == "granted"` (return `nil` if not granted)
-9. Return result table with `subject`, `issuer`, `trust_domain`, and claims
+1. Read `registry_url` and `trust_domain` from `config.get()`
+2. Reject empty username or password (return `nil`) — no call is made
+3. POST `{"credentials":{"username":"...","password":"..."}}` to registry URL via `http.post()`
+4. Error if response is nil (raises Lua `error()`, propagates as a Go error)
+5. Reject non-200 status codes (return `nil`) — this covers the `403` + errors rejection
+6. Parse the JSON response; reject an undecodable body, an `errors` array alongside a 200, and a missing `principal` / `principal.attributes`
+7. Switch on `principal.type`:
+   - `registry_service_account` — match the raw username against `username_pattern` if configured, then parse the subject out of `org_id|username` (reject if the pipe is missing or nothing follows it)
+   - `service_access_token` — take the subject from `attributes.preferred_username` (reject if absent)
+   - anything else — reject
+8. Return result table with `subject`, `issuer`, `trust_domain`, and claims
 
 **`validate_cache_key(input)` steps:**
 1. Return a table containing only `credential.type`, `credential.username`, and `credential.password`
@@ -86,22 +121,59 @@ Validates `BasicAuthCredential` by calling an external registry authorization se
 
 **Result claims:**
 
-| Claim | Value | Source |
-|-------|-------|--------|
-| `org_id` | Parsed from username prefix (only set when non-empty) | `"123\|alice"` → `"123"`, `"\|alice"` → not set |
+| Claim | Principal type | Value |
+|-------|----------------|-------|
+| `principal_type` | both | `registry_service_account` or `service_access_token` |
+| `org_id` | both | `principal.attributes.org_id` (omitted when empty) |
+| `client_id` | `service_access_token` | `principal.attributes.client_id` |
+| `sub` | `service_access_token` | `principal.sub` |
+
+`subject` is the parsed username for a registry service account and `attributes.preferred_username` for a service access token.
 
 ### Username Format
 
-Usernames follow the pattern `org_id|username` or `|username` (without org ID):
+Registry service account usernames follow the pattern `org_id|username` or `|username` (without org ID):
 
 ```
-123|alice       → org_id="123", subject="alice"
-999|bob         → org_id="999", subject="bob"
-123|alice|extra → org_id="123", subject="alice|extra"  (split on first |)
-|alice          → org_id not set, subject="alice"
+123|alice       → subject="alice"
+999|bob         → subject="bob"
+123|alice|extra → subject="alice|extra"  (split on first |)
+|alice          → subject="alice"
 ```
 
-The `username_pattern` config validates the raw username before parsing. The default pattern for Red Hat is `^%d*|.+` (zero or more digits before pipe, non-empty username) using Lua pattern syntax.
+The `username_pattern` config validates the raw username before parsing. The default pattern for Red Hat is `^%d*|.+` (zero or more digits before pipe, non-empty username) using Lua pattern syntax. It applies only to `registry_service_account` principals; a `service_access_token` is identified by the response, not by the shape of the username.
+
+`org_id` is no longer derived from the username prefix — it comes from `principal.attributes.org_id`. The authentication service reports the same value the prefix carries, so the observable result for a registry service account is unchanged.
+
+Parsing the username at all is interim: the endpoint does not yet return `preferred_username` for `registry_service_account` principals ([CIAM-12956](https://redhat.atlassian.net/browse/CIAM-12956)). Once it does, `username_pattern` and the pipe-splitting can both go away.
+
+### Audit Signals
+
+The script emits one `audit.record()` signal per terminal outcome, with `source: "validator"` and `operation: "registry_authentication"`. Without these the only output is a bare `ErrInvalidToken`, which cannot distinguish rejected credentials from a misbehaving CRA.
+
+| Outcome | `reason_code` | `classification` | When |
+|---------|---------------|------------------|------|
+| `failure` | `dependency_failure` | `http_error` | `http.post` returned no response (also raises a Lua `error()`) |
+| `failure` | `credential_invalid` | `credential_rejected` | HTTP 401 or 403 from CRA — the ordinary rejection |
+| `failure` | `dependency_failure` | `http_error` | any other non-200 (5xx outage, unexpected 4xx) |
+| `failure` | `dependency_failure` | `decode_error` | response body is not JSON |
+| `failure` | `dependency_failure` | `errors_in_success_response` | `errors` array on a 200 |
+| `failure` | `dependency_failure` | `invalid_response` | no `principal`, or no `principal.attributes` |
+| `failure` | `dependency_failure` | `unsupported_principal_type` | `principal.type` is neither known type |
+| `failure` | `credential_malformed` | `username_unparseable` | registry service account username failed `username_pattern` or had no pipe |
+| `failure` | `dependency_failure` | `missing_preferred_username` | service access token response omitted `preferred_username` |
+| `success` | — | — | credential authenticated |
+| `success` | — | `missing_client_id` | authenticated, but CRA omitted `client_id` for a service access token |
+
+**Metadata:** `principal_type` once the principal is known; `dependency_status` and `response_body` (truncated to 256 bytes) on failures that have an HTTP response. `response_body` is what carries CRA's `errors` array, which is the only statement of *why* a credential was rejected.
+
+Authentication is rejected on **any** non-200, but only an explicit 401/403 is the credential's fault. A CRA outage has to carry `reason_code: dependency_failure`, because that is what the dependency-event selector keys on (see the request-record mapping table in `configs/README.md`); classifying a 5xx as `credential_invalid` would hide the outage behind a flood of apparent authentication failures.
+
+A missing `client_id` is classified on the **success** signal rather than emitted as a failure — the request does succeed, and booking it as a failure would distort failure metrics while still leaving the gap invisible.
+
+Empty username or password is **not** audited: that is ordinary credential-chain fall-through, not an authentication failure, and recording it would add a signal to every unrelated request carrying an `Authorization` header.
+
+**Metadata allowlist:** `principal_type` and `response_body` must appear in `observability.audit_metadata_keys` or the reporter silently strips them. They are declared in `configs/parsec.yaml`, both registry-auth examples, and `deploy/parsec-ephem.yaml`.
 
 ### Caching
 
@@ -136,6 +208,13 @@ has(subject.issuer) && subject.issuer.contains(<configured registry service url>
 
 The `issuer` is set to the `registry_url` config value by the Lua script on successful validation. The CEL script should use the appropriate URL substring for the target environment.
 
+Within that branch, `claims.principal_type` selects the identity shape. Both keep `auth_type: "registry-auth"`:
+
+| `principal_type` | identity `type` | block |
+|------------------|-----------------|-------|
+| `registry_service_account` | `User` | `user.username` ← `subject` |
+| `service_access_token` | `ServiceAccount` | `service_account.username` ← `subject`, `.client_id` ← `claims.client_id`, `.user_id` ← `claims.sub` |
+
 When `org_id` is absent from claims, the identity envelope sets `org_id` to `null`.
 
 ## Configuration
@@ -164,7 +243,7 @@ trust_store:
       credential_types: ["basic_auth"]
       http_client: registry-mtls
       config:
-        registry_url: "https://container-registry-authorizer.stage.api.redhat.com/v1/authorization"
+        registry_url: "https://container-registry-authorizer.stage.api.redhat.com/v1/authentication"
         trust_domain: "registry.redhat.com"
         username_pattern: "^%d*|.+"
       caching:

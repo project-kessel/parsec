@@ -32,7 +32,9 @@
 //     tokens from in-cluster OpenShift operators)
 //   - Unsigned JSON subject tokens (issuer is "urn:ietf:params:oauth:token-type:unsigned_json",
 //     sub prefixed "redhat:user:sso:{user_id}", enriched via BOP)
-//   - Registry Auth tokens (issuer is "container-registry-authorizer(.stage).api.redhat.com")
+//   - Registry Auth tokens (issuer is "container-registry-authorizer(.stage).api.redhat.com";
+//     claims.principal_type selects User for "registry_service_account" or
+//     ServiceAccount for "service_access_token")
 //   - Service Account tokens (preferred_username starts with "service-account-")
 //   - Console API tokens (scope contains "api.console")
 //   - RHSM API tokens (audience contains "rhsm-api")
@@ -120,22 +122,44 @@ has(subject.issuer) && subject.issuer == "urn:ietf:params:oauth:token-type:unsig
        : fail("bop_enrichment_failed"))
   ) : invalidSubject("unsupported unsigned_json subject namespace")
 ) : (
-has(subject.issuer) && subject.issuer.contains("container-registry-authorizer") && subject.issuer.contains("api.redhat.com") ? {
-  "identity": {
-    "auth_type": "registry-auth",
-    "org_id": has(subject.claims) && has(subject.claims.org_id) ? subject.claims.org_id : null,
-    "type": "User",
-    "user": {
-      "username": has(subject.subject) ? subject.subject : ""
+has(subject.issuer) && subject.issuer.contains("container-registry-authorizer") && subject.issuer.contains("api.redhat.com") ? (
+  // The authenticator reports which principal it recognised; a
+  // service_access_token is a Red Hat service account, everything else
+  // (registry_service_account) is the registry login we have always accepted.
+  has(subject.claims) && has(subject.claims.principal_type) && subject.claims.principal_type == "service_access_token" ? {
+    "identity": {
+      "auth_type": "registry-auth",
+      "org_id": has(subject.claims.org_id) ? subject.claims.org_id : null,
+      "type": "ServiceAccount",
+      "service_account": {
+        "username": has(subject.subject) ? subject.subject : "",
+        "client_id": has(subject.claims.client_id) ? subject.claims.client_id : "",
+        "user_id": has(subject.claims.sub) ? subject.claims.sub : ""
+      },
+      "internal": {
+        "org_id": has(subject.claims.org_id) ? subject.claims.org_id : null,
+        "cross_access": false,
+        "auth_time": now_ms()
+      }
     },
-    "internal": {
+    "entitlements": {}
+  } : {
+    "identity": {
+      "auth_type": "registry-auth",
       "org_id": has(subject.claims) && has(subject.claims.org_id) ? subject.claims.org_id : null,
-      "cross_access": false,
-      "auth_time": now_ms()
-    }
-  },
-  "entitlements": {}
-} : (
+      "type": "User",
+      "user": {
+        "username": has(subject.subject) ? subject.subject : ""
+      },
+      "internal": {
+        "org_id": has(subject.claims) && has(subject.claims.org_id) ? subject.claims.org_id : null,
+        "cross_access": false,
+        "auth_time": now_ms()
+      }
+    },
+    "entitlements": {}
+  }
+) : (
 isServiceAccountToken(subject.claims) ? {
   "identity": {
     "auth_type": "jwt-auth",

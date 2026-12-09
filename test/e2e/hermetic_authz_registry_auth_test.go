@@ -3,8 +3,11 @@ package e2e_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,22 +44,9 @@ func TestHermeticAuthzCheck(t *testing.T) {
 	fixedTime := time.Date(2024, 6, 15, 10, 0, 0, 0, time.UTC)
 	clk := clock.NewFixtureClock(fixedTime)
 
-	registryURL := "https://example.container-registry-authorizer.stage.api.redhat.com/v1/authorization"
+	registryURL := "https://example.container-registry-authorizer.stage.api.redhat.com/v1/authentication"
 
-	registryFixture := httpfixture.NewRuleBasedProvider([]httpfixture.HTTPFixtureRule{
-		{
-			Request: httpfixture.FixtureRequest{
-				Method:  "POST",
-				URL:     registryURL,
-				URLType: "exact",
-			},
-			Response: httpfixture.Fixture{
-				StatusCode: 200,
-				Headers:    map[string]string{"Content-Type": "application/json"},
-				Body:       `{"access":{"pull":"granted"}}`,
-			},
-		},
-	})
+	registryFixture := fakeRegistryAuthenticator(t, registryURL)
 
 	httpClient := &http.Client{
 		Transport: httpfixture.NewTransport(httpfixture.TransportConfig{
@@ -139,9 +129,13 @@ func TestHermeticAuthzCheck(t *testing.T) {
 //
 // registryAuthTests runs the registry auth test cases against the given
 // AuthzServer. Registry auth validates Basic Auth credentials of the form
-// "org_id|username:password" against an external registry authorization service.
-// The org_id prefix is optional — credentials like "|username:password" are valid
-// and should produce a successful response with an empty org_id.
+// "org_id|username:password" against an external registry authentication
+// service. The org_id prefix is optional — credentials like "|username:password"
+// are valid and should produce a successful response with an empty org_id.
+//
+// The authentication service reports which principal it recognised, so the
+// same credential shape yields either a User identity (registry service
+// account) or a ServiceAccount identity (service access token).
 func registryAuthTests(t *testing.T, authzServer *server.AuthzServer) {
 	t.Run("registry auth with org_id", func(t *testing.T) {
 		resp, err := authzServer.Check(context.Background(), checkRequestWithBasicAuth("123|alice", "secret"))
@@ -189,6 +183,56 @@ func registryAuthTests(t *testing.T, authzServer *server.AuthzServer) {
 		}
 	})
 
+	t.Run("service access token maps to a ServiceAccount identity", func(t *testing.T) {
+		username := "|service-account-" + serviceAccountClientID
+
+		resp, err := authzServer.Check(context.Background(), checkRequestWithBasicAuth(username, "secret"))
+		if err != nil {
+			t.Fatalf("Check RPC failed: %v", err)
+		}
+
+		assertOKResponse(t, resp)
+
+		identity := decodeTokenIdentity(t, resp)
+
+		if identity["auth_type"] != "registry-auth" {
+			t.Errorf("expected auth_type 'registry-auth', got %v", identity["auth_type"])
+		}
+		if identity["type"] != "ServiceAccount" {
+			t.Errorf("expected type 'ServiceAccount', got %v", identity["type"])
+		}
+		if identity["org_id"] != "12510751" {
+			t.Errorf("expected org_id '12510751', got %v", identity["org_id"])
+		}
+		if _, ok := identity["user"]; ok {
+			t.Errorf("expected no user block, got %v", identity["user"])
+		}
+
+		sa := assertNestedMap(t, identity, "service_account")
+		if sa["username"] != "service-account-"+serviceAccountClientID {
+			t.Errorf("expected username 'service-account-%s', got %v", serviceAccountClientID, sa["username"])
+		}
+		if sa["client_id"] != serviceAccountClientID {
+			t.Errorf("expected client_id %q, got %v", serviceAccountClientID, sa["client_id"])
+		}
+		if sa["user_id"] != "bf7a56ae-907f-4b96-85fc-4b7c3cee8eee" {
+			t.Errorf("expected user_id 'bf7a56ae-907f-4b96-85fc-4b7c3cee8eee', got %v", sa["user_id"])
+		}
+	})
+
+	t.Run("registry service account keeps the User identity", func(t *testing.T) {
+		resp, err := authzServer.Check(context.Background(), checkRequestWithBasicAuth("123|alice", "secret"))
+		if err != nil {
+			t.Fatalf("Check RPC failed: %v", err)
+		}
+
+		assertOKResponse(t, resp)
+
+		if identity := decodeTokenIdentity(t, resp); identity["type"] != "User" {
+			t.Errorf("expected type 'User', got %v", identity["type"])
+		}
+	})
+
 	t.Run("rejects missing pipe separator", func(t *testing.T) {
 		resp, err := authzServer.Check(context.Background(), checkRequestWithBasicAuth("alice", "secret"))
 		if err != nil {
@@ -205,6 +249,69 @@ func registryAuthTests(t *testing.T, authzServer *server.AuthzServer) {
 		}
 
 		assertDeniedResponse(t, resp)
+	})
+}
+
+// serviceAccountClientID is the client id the fake authenticator reports for
+// the service_access_token principal, and the uuid its username embeds.
+const serviceAccountClientID = "83c9c629-3d7c-468f-83ee-2117c51b0207"
+
+// fakeRegistryAuthenticator stands in for the container registry authorizer's
+// /v1/authentication endpoint. It answers from the posted credentials rather
+// than a canned body, because the principal — and with it org_id — now comes
+// from the response instead of being parsed out of the username.
+//
+// Usernames of the form "|service-account-<uuid>" authenticate as a
+// service_access_token; anything else authenticates as a registry service
+// account whose org_id is the part before the pipe. Credentials the endpoint
+// itself rejects are modelled by an empty password.
+func fakeRegistryAuthenticator(t *testing.T, registryURL string) httpfixture.FixtureProvider {
+	t.Helper()
+	return httpfixture.NewFuncProvider(func(req *http.Request) *httpfixture.Fixture {
+		if req.Method != http.MethodPost || req.URL.String() != registryURL {
+			return nil
+		}
+
+		var body struct {
+			Credentials struct {
+				Username string `json:"username"`
+				Password string `json:"password"`
+			} `json:"credentials"`
+		}
+		if req.Body == nil {
+			return nil
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Errorf("registry authenticator got undecodable body: %v", err)
+			return nil
+		}
+
+		username := body.Credentials.Username
+		if body.Credentials.Password == "" {
+			return &httpfixture.Fixture{
+				StatusCode: 403,
+				Headers:    map[string]string{"Content-Type": "application/json"},
+				Body:       `{"errors":[{"error":"invalid_credentials"}]}`,
+			}
+		}
+
+		var principal string
+		if username == "|service-account-"+serviceAccountClientID {
+			principal = fmt.Sprintf(
+				`{"principal":{"type":"service_access_token","sub":"bf7a56ae-907f-4b96-85fc-4b7c3cee8eee","username":%q,"attributes":{"org_id":"12510751","client_id":%q,"preferred_username":"service-account-%s"}}}`,
+				username, serviceAccountClientID, serviceAccountClientID)
+		} else {
+			orgID, _, _ := strings.Cut(username, "|")
+			principal = fmt.Sprintf(
+				`{"principal":{"type":"registry_service_account","username":%q,"attributes":{"org_id":%q}}}`,
+				username, orgID)
+		}
+
+		return &httpfixture.Fixture{
+			StatusCode: 200,
+			Headers:    map[string]string{"Content-Type": "application/json"},
+			Body:       principal,
+		}
 	})
 }
 
