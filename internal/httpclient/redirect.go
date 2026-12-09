@@ -12,9 +12,9 @@ import (
 const maxRedirects = 10
 
 // ErrCrossOriginRedirect is returned (wrapped in a *url.Error by
-// [http.Client.Do]) when a credentialed client is redirected to a different
-// origin.
-var ErrCrossOriginRedirect = errors.New("redirect to a different origin refused for credentialed client")
+// [http.Client.Do]) when a client using [SameOriginRedirectPolicy] is
+// redirected to a different origin.
+var ErrCrossOriginRedirect = errors.New("redirect to a different origin refused")
 
 // SameOriginRedirectPolicy is an [http.Client.CheckRedirect] function that only
 // follows redirects that keep the scheme, host, and port of the original

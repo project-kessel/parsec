@@ -165,7 +165,11 @@ func TestLuaDataSource_PathEscapeKeepsSubjectInOneSegment(t *testing.T) {
 		Name: "escape",
 		Script: `
 function fetch(input)
-  local response = http.get("/users/" .. url.path_escape(input.subject.subject))
+  local segment, err = url.path_escape(input.subject.subject)
+  if segment == nil then
+    error(err)
+  end
+  local response = http.get("/users/" .. segment)
   return {data = response.body}
 end
 `,
@@ -177,12 +181,13 @@ end
 
 	tests := []struct {
 		subject string
-		want    string
+		want    string // empty: rejected before any request is sent
 	}{
 		{"alice", "/users/alice"},
-		{"..", "/users/%2E%2E"},
-		{"../admin", "/users/..%2Fadmin"},
 		{"x?role=admin#frag", "/users/x%3Frole=admin%23frag"},
+		{"..", ""},
+		{"../admin", ""},
+		{"%2e%2e", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.subject, func(t *testing.T) {
@@ -190,7 +195,11 @@ end
 			_, err := ds.Fetch(context.Background(), &service.DataSourceInput{
 				Subject: &trust.Result{Subject: tt.subject},
 			})
-			if err != nil {
+			if tt.want == "" {
+				if err == nil || !strings.Contains(err.Error(), luaservices.ErrUnsafePathSegment.Error()) {
+					t.Errorf("Fetch error = %v, want %q", err, luaservices.ErrUnsafePathSegment)
+				}
+			} else if err != nil {
 				t.Fatalf("Fetch: %v", err)
 			}
 			if gotPath != tt.want {

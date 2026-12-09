@@ -851,11 +851,13 @@ Lua data source and validator scripts run in a sandbox:
   `os`, `io`, `debug`, `require`, `dofile`, and `loadfile` are not available,
   including in a script's top-level code, which runs at startup.
 - HTTP calls accept only `http` and `https` URLs.
-- Clients with `http_auth` refuse redirects to a different origin.
+- Lua HTTP clients refuse redirects to a different origin (including
+  `https` to `http`).
 - Each HTTP response body is capped by `max_response_bytes` (default 1 MiB).
   Lua validators always use the default.
 - Use `base_url` on the HTTP client with relative paths, and wrap untrusted
-  values placed in a URL path with `url.path_escape()`.
+  values placed in a URL path with `url.path_escape()`. It returns
+  `nil, err` for values containing `/`, `\`, `%`, or dot segments.
 
 See the [Lua security model](../internal/datasource/LUA_DATASOURCE.md#security-model)
 for details.

@@ -1,8 +1,9 @@
 -- Example Lua script that fetches region-specific data
 -- This demonstrates using request attributes for routing
 --
--- The X-Region header and the subject are caller-controlled, so both are
--- escaped with url.path_escape before being placed in the URL path. The host
+-- The X-Region header and the subject are caller-controlled, so both go
+-- through url.path_escape before being placed in the URL path. It returns
+-- (nil, err) for values that could escape a single path segment. The host
 -- comes from the HTTP client's base_url, never from request input.
 
 function fetch(input)
@@ -18,10 +19,21 @@ function fetch(input)
     end
   end
   
-  local escaped_subject = url.path_escape(subject)
+  local escaped_subject, err = url.path_escape(subject)
+  if escaped_subject == nil then
+    print("Rejecting subject: " .. err)
+    return nil
+  end
+
+  -- An unusable region header falls back to the default region.
+  local escaped_region = url.path_escape(region)
+  if escaped_region == nil then
+    region = "us-east-1"
+    escaped_region = region
+  end
 
   -- Build region-specific relative URL (resolved against the client base_url)
-  local path = string.format("/%s/users/%s", url.path_escape(region), escaped_subject)
+  local path = string.format("/%s/users/%s", escaped_region, escaped_subject)
   
   local headers = {
     ["X-Region"] = region

@@ -36,13 +36,9 @@ Advanced example demonstrating:
 
 **Use Case**: Fetch different data based on user type (admin, service, standard).
 
-**Configuration Required**:
-```go
-Config: map[string]interface{}{
-    "api_endpoint": "https://api.example.com",
-    "api_key": "your-api-key",
-}
-```
+**Configuration Required**: an HTTP client with `base_url` and `http_auth`.
+The script builds only relative paths and never handles the API credential.
+See the header comment in `multi_source.lua` for a YAML example.
 
 ### 3. regional_data.lua
 
@@ -231,13 +227,18 @@ Keep the host fixed with the HTTP client's `base_url` and escape every
 untrusted value:
 
 ```lua
-local path = string.format("/users/%s/data", url.path_escape(subject))
-local response, err = http.get(path)
+local segment, err = url.path_escape(subject)
+if segment == nil then
+  return nil -- or error(err)
+end
+local response, err = http.get(string.format("/users/%s/data", segment))
 ```
 
 Do not concatenate token claims or request headers into a URL without
-`url.path_escape()`. A `sub` claim like `../admin` or `x?role=admin` would
-otherwise change the path or query.
+`url.path_escape()`. A `sub` claim like `x?role=admin` would otherwise add a
+query. Values like `../admin` are rejected rather than escaped, because an
+upstream that decodes `%2F` and normalizes the path would still climb to
+`/admin`.
 
 ## Best Practices
 
@@ -248,7 +249,7 @@ otherwise change the path or query.
 5. **Cache Wisely**: Only include fields in fetch_cache_key that affect the result
 6. **Log Debug Info**: Use print() to output debug information
 7. **Test Thoroughly**: Write tests for your scripts before deployment
-8. **Escape URL Input**: Use `url.path_escape()` for any token or request value in a URL path
+8. **Escape URL Input**: Use `url.path_escape()` for any token or request value in a URL path, and handle its `nil, err` result
 9. **Bound Responses**: Set `max_response_bytes` near the largest expected response
 
 ## Troubleshooting

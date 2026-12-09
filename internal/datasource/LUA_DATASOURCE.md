@@ -33,7 +33,7 @@ import (
 
 script := `
 function fetch(input)
-  local path = "/user/" .. url.path_escape(input.subject.subject)
+  local path = "/user/" .. assert(url.path_escape(input.subject.subject))
   local response = http.get(path)
   
   if response ~= nil and response.status == 200 then
@@ -75,7 +75,7 @@ ds, err := datasource.NewLuaDataSource(datasource.LuaDataSourceConfig{
 ```go
 script := `
 function fetch(input)
-  local path = "/user/" .. url.path_escape(input.subject.subject)
+  local path = "/user/" .. assert(url.path_escape(input.subject.subject))
   local response = http.get(path)
   
   if response ~= nil and response.status == 200 then
@@ -284,12 +284,19 @@ Each call returns `(nil, error)` instead of a response when:
 ### URL Service
 
 ```lua
--- Escape an untrusted value for use as ONE path segment.
--- Encodes "/", "?", "#", spaces, and the dot segments "." and "..".
-local path = "/users/" .. url.path_escape(input.subject.subject)
+-- Validate and escape an untrusted value for use as ONE path segment.
+-- Returns (nil, err) for values that could escape the segment after an
+-- upstream decodes the path: empty, "/", "\", "%", control characters,
+-- "." and ".." (also "..;x"). Otherwise encodes "?", "#", ";", spaces, etc.
+local segment, err = url.path_escape(input.subject.subject)
+if segment == nil then
+  error("invalid subject: " .. err)
+end
+local path = "/users/" .. segment
 
--- url.encode is the older helper. It applies Go's url.PathEscape but does
--- not encode "." or "..". Prefer url.path_escape for untrusted input.
+-- url.encode applies Go's url.PathEscape with no validation. Use it only for
+-- trusted values or values that must contain "/"; it does not protect against
+-- path traversal on an upstream that decodes "%2F".
 local dn = url.encode("/C=US/ST=North Carolina")
 ```
 
@@ -334,7 +341,7 @@ function fetch(input)
   
   local headers = {["Authorization"] = "Bearer " .. apiKey}
   -- Relative path: the host comes from the HTTP client's base_url
-  local response = http.get("/user/" .. url.path_escape(subject), headers)
+  local response = http.get("/user/" .. assert(url.path_escape(subject)), headers)
   
   if response ~= nil and response.status == 200 then
     return {
@@ -409,7 +416,7 @@ function fetch(input)
   local subject = input.subject.subject
   local region = input.request_attributes.headers["X-Region"]
   
-  local path = string.format("/user/%s/%s", url.path_escape(region or "default"), url.path_escape(subject))
+  local path = string.format("/user/%s/%s", assert(url.path_escape(region or "default")), assert(url.path_escape(subject)))
   local response = http.get(path)
   
   if response ~= nil and response.status == 200 then
@@ -571,18 +578,22 @@ top-level code.
   (scheme and host only). It must use `https` when `http_auth` or request
   options inject credentials. Protocol-relative URLs such as `//evil.example`
   are rejected, so a path cannot switch hosts.
-- **Escaping.** `url.path_escape()` keeps an untrusted value inside one path
-  segment, so a `sub` claim like `../admin` or `x?role=admin` cannot change
-  the path or add a query.
-- **Redirects for credentialed clients.** A client that injects
-  credentials, through `http_auth` or request options, only follows
-  redirects that keep the same scheme, host, and port. A redirect to another
-  host or port, or from `https` to `http`, fails the call with
+- **Path segments.** `url.path_escape()` keeps an untrusted value inside one
+  path segment. Escaping alone is not enough, because percent-encoding is
+  reversible: an upstream that decodes and normalizes the path would turn
+  `/users/..%2Fadmin` into `/admin`. So values containing `/`, `\`, `%`, or
+  control characters, empty values, and the dot segments `.` and `..` (also
+  `..;x`) are rejected with `(nil, error)` instead of being escaped. A `sub`
+  claim like `x?role=admin` is escaped and cannot add a query.
+- **Redirects.** Every Lua HTTP client only follows redirects that keep the
+  same scheme, host, and port. A redirect to another host or port, or from
+  `https` to `http`, fails the call with
   `(nil, "request failed: ... redirect to a different origin refused ...")`
-  and the target is never contacted. This matters because credential
-  transports add their headers on every hop, and Go never strips custom
-  headers such as `x-rh-apitoken`. Clients without credentials keep Go's
-  default redirect behaviour.
+  and the target is never contacted. This applies whether credentials come
+  from `http_auth`, request options, or headers the script sets itself: Go
+  copies custom headers such as `x-rh-apitoken` to every hop and keeps
+  `Authorization` on a same-host `https` to `http` redirect, and there is no
+  reliable way to tell which headers carry secrets.
 - **Response size.** Bodies are read through `io.LimitReader`, capped by
   `max_response_bytes` (default 1 MiB). A larger body returns
   `(nil, "response body exceeds max_response_bytes ...")`. When the upstream
@@ -611,6 +622,8 @@ reasons:
 - **Unescaped absolute URLs.** A script that concatenates untrusted input into
   an absolute URL without `url.path_escape()` can still be steered. Follow the
   best practices above.
+- **`url.encode()` is not a traversal guard.** It escapes `/` as `%2F` but
+  does not reject anything. Use it only for trusted values.
 - **Absolute `http://` URLs with credentials.** Credentialed clients must use
   `https` for `base_url`, and redirects cannot downgrade to `http`. An
   absolute `http://` URL written directly in a script is still sent as

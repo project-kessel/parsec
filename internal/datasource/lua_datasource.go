@@ -44,7 +44,7 @@ type LuaDataSourceConfig struct {
 	//
 	// Example:
 	//   function fetch(input)
-	//     local response = http.get("/user/" .. url.path_escape(input.subject.subject))
+	//     local response = http.get("/user/" .. assert(url.path_escape(input.subject.subject)))
 	//     if response.status == 200 then
 	//       return {data = response.body, content_type = "application/json"}
 	//     end

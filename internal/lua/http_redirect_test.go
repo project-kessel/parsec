@@ -93,7 +93,13 @@ func TestHTTPService_CredentialTransportOutsideRegistryRefusesCrossOriginRedirec
 	}
 }
 
-func TestHTTPService_UnauthenticatedClientFollowsCrossOriginRedirect(t *testing.T) {
+// luaCredentialHeaders is a Lua table literal of credential headers set by the
+// script itself, as opposed to a credential transport or RequestOptions.
+const luaCredentialHeaders = `{["Authorization"] = "Bearer s3cret", ["x-rh-apitoken"] = "s3cret"}`
+
+// A client with no configured auth can still carry credentials the script
+// adds, so it must refuse cross-origin redirects too.
+func TestHTTPService_LuaProvidedCredentialsRefuseCrossOriginRedirect(t *testing.T) {
 	upstream, hits := redirectServers(t, false)
 
 	svc, err := NewHTTPService(context.Background(), &http.Client{})
@@ -101,11 +107,76 @@ func TestHTTPService_UnauthenticatedClientFollowsCrossOriginRedirect(t *testing.
 		t.Fatalf("NewHTTPService: %v", err)
 	}
 
-	if got := runLuaHTTP(t, svc, resultScript(`http.get("`+upstream+`/start")`)); got != "ok:6" {
-		t.Errorf("result = %q, want ok:6 (body \"stolen\")", got)
+	got := runLuaHTTP(t, svc, resultScript(`http.get("`+upstream+`/start", `+luaCredentialHeaders+`)`))
+	if !strings.Contains(got, httpclient.ErrCrossOriginRedirect.Error()) {
+		t.Errorf("result = %q, want cross-origin redirect error", got)
 	}
-	if n := hits.Load(); n != 1 {
-		t.Errorf("redirect target received %d requests, want 1", n)
+	if n := hits.Load(); n != 0 {
+		t.Errorf("redirect target received %d requests, want 0", n)
+	}
+}
+
+func TestHTTPService_LuaProvidedCredentialsFollowSameOriginRedirect(t *testing.T) {
+	upstream, _ := redirectServers(t, true)
+
+	svc, err := NewHTTPService(context.Background(), &http.Client{})
+	if err != nil {
+		t.Fatalf("NewHTTPService: %v", err)
+	}
+
+	got := runLuaHTTP(t, svc, resultScript(`http.get("`+upstream+`/start", `+luaCredentialHeaders+`)`))
+	if got != "ok:5" {
+		t.Errorf("result = %q, want ok:5 (body \"final\")", got)
+	}
+}
+
+// Go forwards Authorization on a same-host https -> http redirect, so a
+// downgrade must be refused even when the host does not change.
+func TestHTTPService_LuaProvidedCredentialsRefuseSameHostHTTPSDowngrade(t *testing.T) {
+	var plainHits atomic.Int32
+	var plainAuth atomic.Value
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainHits.Add(1)
+		plainAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte("plaintext"))
+	}))
+	defer plain.Close()
+
+	// Both servers listen on 127.0.0.1, so the redirect keeps the host and
+	// only changes scheme (and port).
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/steal", http.StatusFound)
+	}))
+	defer secure.Close()
+
+	svc, err := NewHTTPService(context.Background(), secure.Client())
+	if err != nil {
+		t.Fatalf("NewHTTPService: %v", err)
+	}
+
+	got := runLuaHTTP(t, svc, resultScript(`http.get("`+secure.URL+`/start", `+luaCredentialHeaders+`)`))
+	if !strings.Contains(got, httpclient.ErrCrossOriginRedirect.Error()) {
+		t.Errorf("result = %q, want cross-origin redirect error", got)
+	}
+	if n := plainHits.Load(); n != 0 {
+		t.Errorf("plain http target received %d requests (Authorization %q), want 0", n, plainAuth.Load())
+	}
+}
+
+func TestHTTPService_UnauthenticatedClientRefusesCrossOriginRedirect(t *testing.T) {
+	upstream, hits := redirectServers(t, false)
+
+	svc, err := NewHTTPService(context.Background(), &http.Client{})
+	if err != nil {
+		t.Fatalf("NewHTTPService: %v", err)
+	}
+
+	got := runLuaHTTP(t, svc, resultScript(`http.get("`+upstream+`/start")`))
+	if !strings.Contains(got, httpclient.ErrCrossOriginRedirect.Error()) {
+		t.Errorf("result = %q, want cross-origin redirect error", got)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("redirect target received %d requests, want 0", n)
 	}
 }
 

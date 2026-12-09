@@ -76,21 +76,31 @@ The URL service escapes values for use in URLs.
 
 #### Functions
 
-- `url.path_escape(string)` - Escape a value for use as a single URL path segment
-  - Encodes `/`, `?`, `#`, spaces and other reserved characters, plus the dot
-    segments `.` and `..`. Use this for any token or request value placed in a path.
-  - Returns: `escaped_string`
+- `url.path_escape(string)` - Validate and escape a value for use as a single URL path segment
+  - Rejects values that could address a different path once an upstream
+    decodes and normalizes the URL: empty, `/`, `\`, `%`, ASCII control
+    characters, and the dot segments `.` and `..` (also with a `;` parameter,
+    such as `..;x`). Percent-encoding is reversible, so escaping alone is not
+    enough for these.
+  - Otherwise encodes `?`, `#`, `;`, spaces and other reserved characters.
+  - Use this for any token or request value placed in a path.
+  - Returns: `escaped_string` or `nil, error`
 
 - `url.encode(string)` - Apply Go's `url.PathEscape`
-  - Does not encode `.` or `..`. Kept for compatibility; prefer `url.path_escape`
-    for untrusted input.
+  - Does no validation. Use it only for trusted values or values that must
+    contain `/` (for example certificate DNs). It does **not** protect against
+    path traversal on an upstream that decodes `%2F`.
   - Returns: `escaped_string`
 
 #### Example
 
 ```lua
 -- base_url on the HTTP client fixes the host; the subject stays in one segment
-local response = http.get("/users/" .. url.path_escape(input.subject.subject))
+local segment, err = url.path_escape(input.subject.subject)
+if segment == nil then
+  error("invalid subject: " .. err)
+end
+local response = http.get("/users/" .. segment)
 ```
 
 ### JSON Service
@@ -370,7 +380,7 @@ function fetch(input)
   }
   
   -- Escape the untrusted subject so it stays in one path segment
-  local response = http.get(apiEndpoint .. "/user/" .. url.path_escape(subject), headers)
+  local response = http.get(apiEndpoint .. "/user/" .. assert(url.path_escape(subject)), headers)
   
   if response == nil or response.status ~= 200 then
     return nil  -- Data source has nothing to contribute

@@ -65,7 +65,7 @@ type HTTPService struct {
 	client           *http.Client
 	requestOptions   RequestOptions
 	baseURL          string // empty = absolute Lua URLs only; stored origin string
-	requireHTTPS     bool   // true when transport or RequestOptions inject credentials
+	requireHTTPS     bool   // base_url must be https: transport or RequestOptions inject credentials
 	maxResponseBytes int64  // always > 0 after construction
 }
 
@@ -89,9 +89,10 @@ func NewHTTPService(ctx context.Context, client *http.Client, opts ...HTTPServic
 		return nil, err
 	}
 
-	if requireHTTPS {
-		client = withSameOriginRedirects(client)
-	}
+	// Always applied, not only when the client injects credentials: scripts
+	// can set credential headers themselves (Authorization, x-rh-apitoken,
+	// ...), and there is no reliable way to tell which headers are secrets.
+	client = withSameOriginRedirects(client)
 
 	maxResponseBytes, err := ResolveMaxResponseBytes(cfg.maxResponseBytes)
 	if err != nil {
@@ -109,10 +110,11 @@ func NewHTTPService(ctx context.Context, client *http.Client, opts ...HTTPServic
 }
 
 // withSameOriginRedirects returns a shallow copy of client whose redirect
-// policy refuses cross-origin redirects, keeping any existing CheckRedirect.
-// It is applied whenever credentials are in play: a credential-injecting
-// transport, or RequestOptions, whose headers net/http copies to every redirect
-// hop (custom headers are never stripped). The caller's client is not modified.
+// policy refuses cross-origin redirects (including https to http), keeping any
+// existing CheckRedirect. net/http copies custom headers to every redirect hop
+// and forwards Authorization on same-host scheme downgrades, so headers from a
+// credential transport, RequestOptions, or the Lua script itself would
+// otherwise leak. The caller's client is not modified.
 func withSameOriginRedirects(client *http.Client) *http.Client {
 	c := *client
 	c.CheckRedirect = httpclient.WithSameOriginRedirects(client.CheckRedirect)

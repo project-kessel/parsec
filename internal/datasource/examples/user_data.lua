@@ -4,8 +4,10 @@
 -- Security notes (see ../LUA_DATASOURCE.md, "Security Model"):
 --   * The host is fixed by the HTTP client's base_url. The script only builds a
 --     relative path, so token claims can never change which host is called.
---   * The subject comes from a token and is untrusted. url.path_escape keeps it
---     inside a single path segment ("/", "?", "#", "." and ".." are encoded).
+--   * The subject comes from a token and is untrusted. url.path_escape escapes
+--     it for a single path segment ("?", "#", spaces, ...) and returns
+--     (nil, err) for values that could escape that segment once an upstream
+--     decodes the path: "/", "\", "%", ".", "..", or control characters.
 --   * Credentials are injected by the HTTP client (http_auth), not by the
 --     script, which also forces base_url to use https.
 --
@@ -34,7 +36,11 @@ function fetch(input)
 
   -- Build a relative URL. The base_url on the HTTP client supplies scheme and
   -- host; the escaped subject cannot add path segments, a query, or a fragment.
-  local path = "/users/" .. url.path_escape(subject)
+  local segment, escape_err = url.path_escape(subject)
+  if segment == nil then
+    error("Invalid subject: " .. escape_err)
+  end
+  local path = "/users/" .. segment
 
   local headers = {
     ["Accept"] = "application/json"
