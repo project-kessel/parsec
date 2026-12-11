@@ -22,7 +22,7 @@ data:
               "uid": "${datasource}"
             },
             "enable": true,
-            "expr": "max by (namespace, replicaset) (kube_replicaset_created{namespace=~\"^parsec-.*\", replicaset=~\"^parsec-api.*\"}) * 1000",
+            "expr": "max by (namespace, replicaset) (kube_replicaset_created{namespace=~\"^parsec-.*\", replicaset=~\"${deployment}-.*\"}) * 1000",
             "hide": false,
             "iconColor": "purple",
             "name": "Rollouts",
@@ -34,7 +34,7 @@ data:
           }
         ]
       },
-      "description": "Parsec: ext_authz checks and RFC 8693 token exchanges. Traffic, outcomes, latency, dependencies and resource usage across all parsec-* namespaces.",
+      "description": "Parsec: ext_authz checks and RFC 8693 token exchanges. Traffic, outcomes, latency, dependencies and resource usage across all parsec-* namespaces. Use the Deployment selector to view main, canary or both combined.",
       "editable": true,
       "fiscalYearStartMonth": 0,
       "graphTooltip": 1,
@@ -123,7 +123,7 @@ data:
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "round(sum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\"}[$__rate_interval])), 0.01)",
+              "expr": "round(sum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval])), 0.01)",
               "range": true,
               "refId": "A"
             }
@@ -200,7 +200,7 @@ data:
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "1 - (\n    (sum(rate(parsec_authz_check_duration_seconds_count{namespace=~\"^parsec-.*\", result=\"policy_evaluation_failed\"}[$__rate_interval])) or vector(0))\n  + (sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", result=~\"issuance_failed|issuer_not_found\"}[$__rate_interval])) or vector(0))\n)\n/\nsum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\"}[$__rate_interval]))",
+              "expr": "1 - (\n    (sum(rate(parsec_authz_check_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=\"policy_evaluation_failed\"}[$__rate_interval])) or vector(0))\n  + (sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=~\"issuance_failed|issuer_not_found\"}[$__rate_interval])) or vector(0))\n)\n/\nsum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))",
               "range": true,
               "refId": "A"
             }
@@ -277,7 +277,7 @@ data:
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "round(\n    (sum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", status=\"error\", result!=\"policy_evaluation_failed\"}[$__rate_interval])) or vector(0))\n  + (sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", result=\"issuance_denied\"}[$__rate_interval])) or vector(0)),\n  0.01\n)",
+              "expr": "round(\n    (sum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", status=\"error\", result!=\"policy_evaluation_failed\"}[$__rate_interval])) or vector(0))\n  + (sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=\"issuance_denied\"}[$__rate_interval])) or vector(0)),\n  0.01\n)",
               "range": true,
               "refId": "A"
             }
@@ -354,7 +354,7 @@ data:
                 "uid": "$datasource"
               },
               "editorMode": "code",
-              "expr": "round(\n    (sum(rate(parsec_authz_check_duration_seconds_count{namespace=~\"^parsec-.*\", result=\"policy_evaluation_failed\"}[$__rate_interval])) or vector(0))\n  + (sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", result=~\"issuance_failed|issuer_not_found\"}[$__rate_interval])) or vector(0)),\n  0.01\n)",
+              "expr": "round(\n    (sum(rate(parsec_authz_check_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=\"policy_evaluation_failed\"}[$__rate_interval])) or vector(0))\n  + (sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=~\"issuance_failed|issuer_not_found\"}[$__rate_interval])) or vector(0)),\n  0.01\n)",
               "range": true,
               "refId": "A"
             }
@@ -421,7 +421,7 @@ data:
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "round(sum(increase({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\"}[$__range])))",
+              "expr": "round(sum(increase({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__range])))",
               "format": "time_series",
               "instant": true,
               "legendFormat": "Requests",
@@ -490,7 +490,7 @@ data:
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "max_over_time(\n  sum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\"}[$__rate_interval]))[$__range:$__interval]\n)",
+              "expr": "max_over_time(\n  sum(rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))[$__range:$__interval]\n)",
               "format": "time_series",
               "instant": true,
               "legendFormat": "Requests",
@@ -620,7 +620,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_replace(\n  histogram_quantile(0.5,\n    sum by (le) (rate(parsec_authz_check_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"authz_check\", \"\", \"\"\n)",
+              "expr": "label_replace(\n  histogram_quantile(0.5,\n    sum by (le) (rate(parsec_authz_check_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"authz_check\", \"\", \"\"\n)",
               "hide": false,
               "legendFormat": "__auto",
               "range": true,
@@ -632,7 +632,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_replace(\n  histogram_quantile(0.5,\n    sum by (le) (rate(parsec_token_exchange_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"token_exchange\", \"\", \"\"\n)",
+              "expr": "label_replace(\n  histogram_quantile(0.5,\n    sum by (le) (rate(parsec_token_exchange_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"token_exchange\", \"\", \"\"\n)",
               "hide": false,
               "legendFormat": "__auto",
               "range": true,
@@ -761,7 +761,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_replace(\n  histogram_quantile(0.9,\n    sum by (le) (rate(parsec_authz_check_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"authz_check\", \"\", \"\"\n)",
+              "expr": "label_replace(\n  histogram_quantile(0.9,\n    sum by (le) (rate(parsec_authz_check_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"authz_check\", \"\", \"\"\n)",
               "hide": false,
               "legendFormat": "__auto",
               "range": true,
@@ -773,7 +773,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_replace(\n  histogram_quantile(0.9,\n    sum by (le) (rate(parsec_token_exchange_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"token_exchange\", \"\", \"\"\n)",
+              "expr": "label_replace(\n  histogram_quantile(0.9,\n    sum by (le) (rate(parsec_token_exchange_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"token_exchange\", \"\", \"\"\n)",
               "hide": false,
               "legendFormat": "__auto",
               "range": true,
@@ -902,7 +902,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_replace(\n  histogram_quantile(0.99,\n    sum by (le) (rate(parsec_authz_check_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"authz_check\", \"\", \"\"\n)",
+              "expr": "label_replace(\n  histogram_quantile(0.99,\n    sum by (le) (rate(parsec_authz_check_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"authz_check\", \"\", \"\"\n)",
               "hide": false,
               "legendFormat": "__auto",
               "range": true,
@@ -914,7 +914,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "label_replace(\n  histogram_quantile(0.99,\n    sum by (le) (rate(parsec_token_exchange_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"token_exchange\", \"\", \"\"\n)",
+              "expr": "label_replace(\n  histogram_quantile(0.99,\n    sum by (le) (rate(parsec_token_exchange_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ),\n  \"endpoint\", \"token_exchange\", \"\", \"\"\n)",
               "hide": false,
               "legendFormat": "__auto",
               "range": true,
@@ -1133,7 +1133,7 @@ data:
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "sum by (result) (rate(parsec_authz_check_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))",
+              "expr": "sum by (result) (rate(parsec_authz_check_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))",
               "format": "time_series",
               "instant": false,
               "legendFormat": "{{result}}",
@@ -1279,7 +1279,7 @@ data:
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "sum by (validator) (rate(parsec_trust_validate_duration_seconds_count{namespace=~\"^parsec-.*\", result=~\"token_expired|token_invalid|claims_extraction_failed|rejected\"}[$__rate_interval]))\n/\n(\n  sum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  or\n  sum by (validator) (rate(parsec_trust_validate_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n)",
+              "expr": "sum by (validator) (rate(parsec_trust_validate_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=~\"token_expired|token_invalid|claims_extraction_failed|rejected\"}[$__rate_interval]))\n/\n(\n  sum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  or\n  sum by (validator) (rate(parsec_trust_validate_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n)",
               "format": "time_series",
               "instant": false,
               "legendFormat": "{{validator}}",
@@ -1293,7 +1293,7 @@ data:
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", result=\"issuance_denied\"}[$__rate_interval]))\n/\nsum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))",
+              "expr": "sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=\"issuance_denied\"}[$__rate_interval]))\n/\nsum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))",
               "format": "time_series",
               "instant": false,
               "legendFormat": "mapper denials",
@@ -1492,7 +1492,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "sum by (result) (rate(parsec_token_exchange_duration_seconds_count{namespace=~\"^parsec-.*\", status=\"error\"}[$__rate_interval]))",
+                  "expr": "sum by (result) (rate(parsec_token_exchange_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", status=\"error\"}[$__rate_interval]))",
                   "format": "time_series",
                   "instant": false,
                   "legendFormat": "{{result}}",
@@ -1506,7 +1506,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", result=~\"issuance_failed|issuer_not_found\"}[$__rate_interval]))",
+                  "expr": "sum(rate(parsec_token_issuance_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=~\"issuance_failed|issuer_not_found\"}[$__rate_interval]))",
                   "format": "time_series",
                   "instant": false,
                   "legendFormat": "issuance failed (authz + exchange)",
@@ -1650,7 +1650,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "label_replace(\n  sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval])),\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
+                  "expr": "label_replace(\n  sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval])),\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
                   "hide": false,
                   "legendFormat": "{{client_name}}",
                   "range": true,
@@ -1663,7 +1663,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "label_replace(\n  sum by (client_name) (\n      rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", status=\"error\"}[$__rate_interval])\n    or\n      rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", status_code=~\"5..\"}[$__rate_interval])\n  ),\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
+                  "expr": "label_replace(\n  sum by (client_name) (\n      rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", status=\"error\"}[$__rate_interval])\n    or\n      rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", status_code=~\"5..\"}[$__rate_interval])\n  ),\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
                   "hide": false,
                   "legendFormat": "{{client_name}} errors",
                   "range": true,
@@ -1750,7 +1750,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "sum by (le) (increase(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\", client_name=\"$client\"}[$__rate_interval]))",
+                  "expr": "sum by (le) (increase(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", client_name=\"$client\"}[$__rate_interval]))",
                   "format": "heatmap",
                   "legendFormat": "{{le}}",
                   "range": true,
@@ -1881,7 +1881,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "label_replace(\n  histogram_quantile(0.5,\n    sum by (le, client_name) (rate(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ) >= 0,\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
+                  "expr": "label_replace(\n  histogram_quantile(0.5,\n    sum by (le, client_name) (rate(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ) >= 0,\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
                   "hide": false,
                   "legendFormat": "__auto",
                   "range": true,
@@ -2012,7 +2012,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "label_replace(\n  histogram_quantile(0.9,\n    sum by (le, client_name) (rate(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ) >= 0,\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
+                  "expr": "label_replace(\n  histogram_quantile(0.9,\n    sum by (le, client_name) (rate(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ) >= 0,\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
                   "hide": false,
                   "legendFormat": "__auto",
                   "range": true,
@@ -2143,7 +2143,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "label_replace(\n  histogram_quantile(0.99,\n    sum by (le, client_name) (rate(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  ) >= 0,\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
+                  "expr": "label_replace(\n  histogram_quantile(0.99,\n    sum by (le, client_name) (rate(parsec_httpclient_request_duration_seconds_bucket{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  ) >= 0,\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
                   "hide": false,
                   "legendFormat": "__auto",
                   "range": true,
@@ -2272,7 +2272,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "label_replace(\n  (\n      sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", connection=\"reused\"}[$__rate_interval]))\n    or\n      0 * sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n  )\n  /\n  sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval])),\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
+                  "expr": "label_replace(\n  (\n      sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", connection=\"reused\"}[$__rate_interval]))\n    or\n      0 * sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n  )\n  /\n  sum by (client_name) (rate(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval])),\n  \"client_name\", \"inline\", \"client_name\", \"\"\n)",
                   "hide": false,
                   "legendFormat": "{{client_name}}",
                   "range": true,
@@ -2375,7 +2375,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "(\n    sum by (datasource) (rate(parsec_datasource_cache_fetch_duration_seconds_count{namespace=~\"^parsec-.*\", result=\"hit\"}[$__rate_interval]))\n  or\n    0 * sum by (datasource) (rate(parsec_datasource_cache_fetch_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))\n)\n/\nsum by (datasource) (rate(parsec_datasource_cache_fetch_duration_seconds_count{namespace=~\"^parsec-.*\"}[$__rate_interval]))",
+                  "expr": "(\n    sum by (datasource) (rate(parsec_datasource_cache_fetch_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", result=\"hit\"}[$__rate_interval]))\n  or\n    0 * sum by (datasource) (rate(parsec_datasource_cache_fetch_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))\n)\n/\nsum by (datasource) (rate(parsec_datasource_cache_fetch_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))",
                   "hide": false,
                   "legendFormat": "datasource: {{datasource}}",
                   "range": true,
@@ -2388,7 +2388,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "(\n    sum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", cache_type=\"in_memory\", result=\"hit\"}[$__rate_interval]))\n  or\n    0 * sum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", cache_type=\"in_memory\"}[$__rate_interval]))\n)\n/\nsum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", cache_type=\"in_memory\"}[$__rate_interval]))",
+                  "expr": "(\n    sum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", cache_type=\"in_memory\", result=\"hit\"}[$__rate_interval]))\n  or\n    0 * sum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", cache_type=\"in_memory\"}[$__rate_interval]))\n)\n/\nsum by (validator) (rate(parsec_trust_caching_validate_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", cache_type=\"in_memory\"}[$__rate_interval]))",
                   "hide": false,
                   "legendFormat": "validator: {{validator}}",
                   "range": true,
@@ -2519,7 +2519,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "sum by (client_name, host, tls_curve) (increase(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", tls_curve!=\"\"}[$__range]))",
+                  "expr": "sum by (client_name, host, tls_curve) (increase(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", tls_curve!=\"\"}[$__range]))",
                   "format": "table",
                   "instant": true,
                   "legendFormat": "__auto",
@@ -2726,7 +2726,7 @@ data:
                     "uid": "${datasource}"
                   },
                   "editorMode": "code",
-                  "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=~\"^parsec-.*\", pod=~\"^parsec-api.*\", container!=\"\", container!=\"POD\"}[$__rate_interval]))",
+                  "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", container!=\"\", container!=\"POD\"}[$__rate_interval]))",
                   "legendFormat": "Container ({{pod}})",
                   "range": true,
                   "refId": "A"
@@ -2737,7 +2737,7 @@ data:
                     "uid": "${datasource}"
                   },
                   "editorMode": "code",
-                  "expr": "max(sum by (pod) (kube_pod_container_resource_limits{namespace=~\"^parsec-.*\", pod=~\"^parsec-api.*\", resource=\"cpu\"}))",
+                  "expr": "max(sum by (pod) (kube_pod_container_resource_limits{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", resource=\"cpu\"}))",
                   "legendFormat": "limit",
                   "range": true,
                   "refId": "B"
@@ -2748,7 +2748,7 @@ data:
                     "uid": "${datasource}"
                   },
                   "editorMode": "code",
-                  "expr": "max(sum by (pod) (kube_pod_container_resource_requests{namespace=~\"^parsec-.*\", pod=~\"^parsec-api.*\", resource=\"cpu\"}))",
+                  "expr": "max(sum by (pod) (kube_pod_container_resource_requests{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", resource=\"cpu\"}))",
                   "legendFormat": "request",
                   "range": true,
                   "refId": "C"
@@ -2917,7 +2917,7 @@ data:
                     "uid": "${datasource}"
                   },
                   "editorMode": "code",
-                  "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=~\"^parsec-.*\", pod=~\"^parsec-api.*\", container!=\"\", container!=\"POD\"})",
+                  "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", container!=\"\", container!=\"POD\"})",
                   "legendFormat": "Allocated ({{pod}})",
                   "range": true,
                   "refId": "A"
@@ -2928,7 +2928,7 @@ data:
                     "uid": "${datasource}"
                   },
                   "editorMode": "code",
-                  "expr": "max(sum by (pod) (kube_pod_container_resource_limits{namespace=~\"^parsec-.*\", pod=~\"^parsec-api.*\", resource=\"memory\"}))",
+                  "expr": "max(sum by (pod) (kube_pod_container_resource_limits{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", resource=\"memory\"}))",
                   "legendFormat": "limit",
                   "range": true,
                   "refId": "B"
@@ -2939,7 +2939,7 @@ data:
                     "uid": "${datasource}"
                   },
                   "editorMode": "code",
-                  "expr": "max(sum by (pod) (kube_pod_container_resource_requests{namespace=~\"^parsec-.*\", pod=~\"^parsec-api.*\", resource=\"memory\"}))",
+                  "expr": "max(sum by (pod) (kube_pod_container_resource_requests{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\", resource=\"memory\"}))",
                   "legendFormat": "request",
                   "range": true,
                   "refId": "C"
@@ -3042,7 +3042,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "sum by (pod) (rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\"}[$__rate_interval]))",
+                  "expr": "sum by (pod) (rate({__name__=~\"parsec_(authz_check|token_exchange)_duration_seconds_count\", namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval]))",
                   "format": "time_series",
                   "instant": false,
                   "legendFormat": "{{pod}}",
@@ -3145,7 +3145,7 @@ data:
                   },
                   "editorMode": "code",
                   "exemplar": false,
-                  "expr": "sum by (pod, container) (\n  increase(kube_pod_container_status_restarts_total{namespace=~\"parsec-.*\"}[$__rate_interval])\n)",
+                  "expr": "sum by (pod, container) (\n  increase(kube_pod_container_status_restarts_total{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}[$__rate_interval])\n)",
                   "format": "time_series",
                   "instant": false,
                   "legendFormat": "{{pod}} / {{container}}",
@@ -3260,11 +3260,27 @@ data:
                 "$__all"
               ]
             },
+            "description": "Which parsec deployment to show. Selecting several (or All) sums them.",
+            "includeAll": true,
+            "label": "Deployment",
+            "multi": true,
+            "name": "deployment",
+            "options": [],
+            "query": "main : parsec-api,canary : parsec-canary-api",
+            "type": "custom"
+          },
+          {
+            "current": {
+              "text": "All",
+              "value": [
+                "$__all"
+              ]
+            },
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
             },
-            "definition": "label_values(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\"}, client_name)",
+            "definition": "label_values(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}, client_name)",
             "includeAll": true,
             "label": "Client",
             "multi": true,
@@ -3272,7 +3288,7 @@ data:
             "options": [],
             "query": {
               "qryType": 1,
-              "query": "label_values(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\"}, client_name)",
+              "query": "label_values(parsec_httpclient_request_duration_seconds_count{namespace=~\"^parsec-.*\", pod=~\"${deployment}-.*\"}, client_name)",
               "refId": "PrometheusVariableQueryEditor-VariableQuery"
             },
             "refresh": 2,
