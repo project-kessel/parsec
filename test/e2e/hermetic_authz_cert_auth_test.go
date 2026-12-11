@@ -11,6 +11,7 @@ import (
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 
 	"github.com/project-kessel/parsec/internal/clock"
+	"github.com/project-kessel/parsec/internal/httpclient"
 	"github.com/project-kessel/parsec/internal/httpfixture"
 	"github.com/project-kessel/parsec/internal/issuer"
 	luaservices "github.com/project-kessel/parsec/internal/lua"
@@ -25,8 +26,8 @@ import (
 //
 // Cert auth validates certificate credentials forwarded as x-rh-certauth-cn
 // and x-rh-certauth-issuer headers by a TLS-terminating proxy (e.g., Akamai).
-// The Lua validator calls BOP (Back Office Proxy) to resolve the certificate
-// identity into account_number, org_id, and cert_type.
+// The Lua validator calls RHSM to resolve the certificate identity into
+// account_number, org_id, and cert_type.
 func TestHermeticAuthzCheckCertAuth(t *testing.T) {
 	// ============================================================
 	// 1. Setup Fixtures
@@ -35,16 +36,15 @@ func TestHermeticAuthzCheckCertAuth(t *testing.T) {
 	fixedTime := time.Date(2024, 6, 15, 10, 0, 0, 0, time.UTC)
 	clk := clock.NewFixtureClock(fixedTime)
 
-	bopBaseURL := "https://example.backoffice-proxy.api.redhat.com"
-	bopAuthURL := bopBaseURL + "/v1/auth"
+	rhsmBaseURL := "https://rhsm.example.redhat.com"
+	rhsmPath := "/v1/candlepin/consumers"
 
-	bopFixture := httpfixture.NewRuleBasedProvider([]httpfixture.HTTPFixtureRule{
+	rhsmFixture := httpfixture.NewRuleBasedProvider([]httpfixture.HTTPFixtureRule{
 		{
 			Request: httpfixture.FixtureRequest{
 				Method:  "GET",
-				URL:     bopAuthURL,
+				URL:     rhsmBaseURL + rhsmPath + "/empty-owner/findOwner",
 				URLType: "exact",
-				Headers: map[string]string{"x-rh-certauth-cn": "/CN=no-user-field"},
 			},
 			Response: httpfixture.Fixture{
 				StatusCode: 200,
@@ -55,20 +55,20 @@ func TestHermeticAuthzCheckCertAuth(t *testing.T) {
 		{
 			Request: httpfixture.FixtureRequest{
 				Method:  "GET",
-				URL:     bopAuthURL,
-				URLType: "exact",
+				URL:     rhsmBaseURL + rhsmPath + `/(test-system-123|compound-cn)/findOwner$`,
+				URLType: "pattern",
 			},
 			Response: httpfixture.Fixture{
 				StatusCode: 200,
 				Headers:    map[string]string{"Content-Type": "application/json"},
-				Body:       `{"user":{"account_number":"12345","org_id":"org-abc","type":"satellite"}}`,
+				Body:       `{"body":{"accountNumber":"12345","orgId":"org-abc","type":"satellite"}}`,
 			},
 		},
 	})
 
 	httpClient := &http.Client{
 		Transport: httpfixture.NewTransport(httpfixture.TransportConfig{
-			Provider: bopFixture,
+			Provider: rhsmFixture,
 			Strict:   true,
 			Clock:    clk,
 		}),
@@ -92,13 +92,11 @@ func TestHermeticAuthzCheckCertAuth(t *testing.T) {
 		"cert-auth",
 		string(luaScript),
 		[]trust.CredentialType{trust.CredentialTypeForwardedClientCert},
-		trust.WithLuaHTTPClient(httpClient),
+		trust.WithLuaHTTP(httpclient.LuaClient{Client: httpClient, BaseURL: rhsmBaseURL}),
 		trust.WithLuaConfigSource(luaservices.NewMapConfigSource(map[string]any{
-			"bop_url":             bopBaseURL,
-			"bop_env":             "stage",
-			"trust_domain":        "cert.example.com",
-			"issuer_host":         "rhsm.example.com",
-			"bop_certauth_secret": "test-secret",
+			"rhsm_path":    rhsmPath,
+			"trust_domain": "cert.example.com",
+			"issuer_host":  "rhsm.example.com",
 		})),
 	)
 	if err != nil {
@@ -198,9 +196,9 @@ func certAuthTests(t *testing.T, authzServer *server.AuthzServer) {
 		}
 	})
 
-	t.Run("rejects BOP response without user object", func(t *testing.T) {
+	t.Run("rejects response missing account and org", func(t *testing.T) {
 		resp, err := authzServer.Check(context.Background(),
-			checkRequestWithCertAuth("/CN=no-user-field", "CN=Red Hat CA"))
+			checkRequestWithCertAuth("/CN=empty-owner", "CN=Red Hat CA"))
 		if err != nil {
 			t.Fatalf("Check RPC failed: %v", err)
 		}

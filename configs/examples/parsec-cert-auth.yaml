@@ -1,10 +1,12 @@
 # parsec Configuration - Cert Auth Testing
 #
-# For manually testing cert auth (certificate authentication) against BOP.
+# For manually testing cert auth (certificate authentication) against RHSM.
 #
 # Prerequisites:
-#   - BOP client credentials set via PARSEC_BOP_CLIENT_ID, PARSEC_BOP_TOKEN env vars (injected by http_auth)
-#   - BOP certauth secret set via PARSEC_BOP_CERTAUTH_SECRET env var (read by the Lua script)
+#   - RHSM client certificate/key and CA bundle available at the paths below.
+#   - The client certificate's identity must be granted the `candlepin_admin`
+#     client role by rhsm-api's Caddy auth sidecar. Without that role grant,
+#     RHSM returns 403 for findOwner even though the mTLS handshake succeeds.
 #
 # Usage:
 #   ./bin/parsec serve --config ./configs/examples/parsec-cert-auth.yaml
@@ -59,16 +61,14 @@ exchange_server:
 
 # Named HTTP clients
 http_clients:
-  - name: backoffice-proxy
-    timeout: "30s"
+  - name: rhsm
+    timeout: "5s"
+    base_url: "https://api.rhsm.stage.redhat.com"
     ca_cert: "./local/it-ca-bundle.crt"
-    http_auth:
-      type: headers
-      headers:
-        x-rh-clientid:
-          env: PARSEC_BOP_CLIENT_ID
-        x-rh-apitoken:
-          env: PARSEC_BOP_TOKEN
+    client_cert_source:
+      type: file
+      cert: "./local/rhsm-client.crt"
+      key: "./local/rhsm-client.key"
 
 # Credential sources — cert auth first, then bearer fallback
 credential_sources:
@@ -86,14 +86,11 @@ trust_store:
       type: lua_validator
       script_file: ./configs/scripts/forwarded_client_cert_auth.lua
       credential_types: ["forwarded_client_cert"]
-      http_client: backoffice-proxy
       config:
-        bop_url: "https://backoffice-proxy.apps.ext.spoke.preprod.us-west-2.aws.paas.redhat.com"
-        bop_env: "stage"
+        rhsm_path: "/v1/candlepin/consumers"
         trust_domain: "cert.redhat.com"
         issuer_host: "rhsm.stage.redhat.com"
-        bop_certauth_secret:
-          env: "PARSEC_BOP_CERTAUTH_SECRET"
+      http_client: rhsm
       caching:
         type: in_memory
         ttl: "5m"
