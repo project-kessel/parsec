@@ -45,19 +45,24 @@ exchange_server:
   claims_filter:
     type: stub
 
+http_clients:
+  - name: rhsm
+    timeout: "5s"
+    base_url: "https://rhsm.example.redhat.com"
+
 # Fixtures replace real HTTP calls with canned responses
 fixtures:
-  # BOP auth service fixture — returns valid cert auth response
+  # RHSM findOwner fixture — returns the consumer identity
   - type: http_rule
     request:
       method: GET
-      url: "https://example.backoffice-proxy.api.redhat.com/v1/auth"
+      url: "https://rhsm.example.redhat.com/v1/candlepin/consumers/test-system-123/findOwner"
       url_type: exact
     response:
       status: 200
       headers:
         Content-Type: application/json
-      body: '{"account_number":"12345","org_id":"org-abc","type":"satellite"}'
+      body: '{"body":{"accountNumber":"12345","orgId":"org-abc","type":"satellite"}}'
 
 # Credential sources — cert auth first, then bearer fallback
 credential_sources:
@@ -75,13 +80,11 @@ trust_store:
       type: lua_validator
       script_file: ./configs/scripts/forwarded_client_cert_auth.lua
       credential_types: ["forwarded_client_cert"]
+      http_client: rhsm
       config:
-        bop_url: "https://example.backoffice-proxy.api.redhat.com"
-        bop_env: "stage"
+        rhsm_path: "/v1/candlepin/consumers"
         trust_domain: "cert.example.com"
         issuer_host: "rhsm.example.com"
-        bop_certauth_secret:
-          env: "PARSEC_BOP_CERTAUTH_SECRET"
       caching:
         type: in_memory
         ttl: "5m"
