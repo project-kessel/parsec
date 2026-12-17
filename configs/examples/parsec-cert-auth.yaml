@@ -4,9 +4,10 @@
 #
 # Prerequisites:
 #   - RHSM client certificate/key and CA bundle available at the paths below.
-#   - The client certificate's identity must be granted the `candlepin_admin`
-#     client role by rhsm-api's Caddy auth sidecar. Without that role grant,
-#     RHSM returns 403 for findOwner even though the mTLS handshake succeeds.
+#   - The client certificate's identity must be granted both the `api_access`
+#     and `candlepin_admin` client roles by rhsm-api's Caddy auth sidecar.
+#     Without those grants, RHSM returns 403 for findOwner even though the
+#     mTLS handshake succeeds.
 #
 # Usage:
 #   ./bin/parsec serve --config ./configs/examples/parsec-cert-auth.yaml

@@ -100,11 +100,15 @@ The validator's returned `issuer` is `"x509://" .. issuer_host .. "/" .. url.enc
 
 ### RHSM Authentication
 
-Authorization is delegated to RHSM. rhsm-api's Caddy auth sidecar authenticates the request via the mTLS client certificate and maps the certificate's client identity to roles. The findOwner endpoint requires the **`candlepin_admin`** client role:
+Authorization is delegated to RHSM. rhsm-api's Caddy auth sidecar authenticates the request via the mTLS client certificate and maps the certificate's client identity to roles. The findOwner endpoint requires two client-role grants:
+
+- **`api_access`** — required by rhsm-api's `ClientMW` for all v1 endpoints
+- **`candlepin_admin`** — required by the route-specific role middleware for findOwner
 
 ```
 GET /v1/candlepin/consumers/{uuid}/findOwner
-  → ClientMW (client role check: candlepin_admin)
+  → ClientMW (client role check: api_access)
+  → hasCandlepinAdminRoleMW (client role check: candlepin_admin)
   → handleFindOwner (no user token required)
   → { "body": { accountNumber, orgId, activationKeys, type, username } }
 ```
@@ -112,7 +116,7 @@ GET /v1/candlepin/consumers/{uuid}/findOwner
 Two things are therefore required for a working deployment:
 
 1. A client certificate/key mounted for the named `http_client` (e.g., an RHCS service-account cert managed by app-sre's `openshift-rhcs-certs` integration).
-2. The certificate's client identity (the `UID` on RHCS service account certs) must be included in the `candlepin_admin` role's client list in rhsm-api's sidecar config. Without that grant, RHSM returns `403 {"error":{"code":403,"message":"Forbidden"}}`.
+2. The certificate's client identity (the `UID` on RHCS service account certs) must be included in both the `api_access` and `candlepin_admin` role client lists in rhsm-api's sidecar config. Without either grant, RHSM returns `403 {"error":{"code":403,"message":"Forbidden"}}`.
 
 Parsec makes no use of BOP shared secrets, API tokens, proxy-proof headers, or environment-routing headers; the trusted-proxy guarantee is the mTLS client identity itself.
 
@@ -229,7 +233,7 @@ trust_store:
 | RHSM base URL | `https://api.rhsm.stage.redhat.com` | `https://api.rhsm.redhat.com` |
 | `issuer_host` | `rhsm.stage.redhat.com` | `rhsm.redhat.com` |
 | Client cert | parsec's RHCS service-account cert (`rhcs-certs` secret) | parsec's prod RHCS service-account cert (provisioned via app-interface) |
-| RHSM role grant | cert identity granted `candlepin_admin` by rhsm-api | cert identity granted `candlepin_admin` by rhsm-api |
+| RHSM role grants | cert identity granted `api_access` and `candlepin_admin` by rhsm-api | cert identity granted `api_access` and `candlepin_admin` by rhsm-api |
 | CA bundle | `it-ca-bundle` secret | `it-ca-bundle` secret |
 
 The Red Hat IT CA bundle is mounted from the `it-ca-bundle` secret. The client certificate/key are mounted from the RHCS service-account secret managed by the `openshift-rhcs-certs` app-interface integration.
@@ -237,7 +241,7 @@ The Red Hat IT CA bundle is mounted from the `it-ca-bundle` secret. The client c
 ## Security Considerations
 
 - **Credential removal**: The `x-rh-certauth-cn` and `x-rh-certauth-issuer` headers are stripped from requests forwarded to backends.
-- **mTLS client identity**: RHSM authorizes the request via the mTLS client certificate; the mapped client identity must be granted the `candlepin_admin` role by rhsm-api's Caddy auth sidecar. A cert that is trusted at the TLS layer but not granted the role gets `403`.
+- **mTLS client identity**: RHSM authorizes the request via the mTLS client certificate; the mapped client identity must be granted both the `api_access` and `candlepin_admin` roles by rhsm-api's Caddy auth sidecar. A cert that is trusted at the TLS layer but not granted either role gets `403`.
 - **CN sanitization**: The CN is URL-encoded before being interpolated into the request path.
 - **Cache key derivation**: Cache keys include credential type, subject, and issuer. The caching wrappers handle key hashing.
 - **Lua sandbox**: The validation script runs in a restricted Lua environment — only `config`, `json`, `url`, and `http` modules are available.
@@ -248,7 +252,7 @@ The Red Hat IT CA bundle is mounted from the `it-ca-bundle` secret. The client c
 Two layers of tests exist for the direct-RHSM flow:
 
 - **Hermetic** (`test/e2e/hermetic_authz_cert_auth_test.go` and `configs/examples/parsec-cert-auth-hermetic.yaml`): an HTTP fixture serves a canned findOwner response (`{"body":{"accountNumber":…,"orgId":…,"type":…}}`) from `https://rhsm.example.redhat.com/v1/candlepin/consumers/<cn>/findOwner`, letting the full Extract → Validate → CEL → Check pipeline run without network access.
-- **Live stage**: run parsec with `./local/parsec-cert-auth-stage.yaml` (mTLS against `https://api.rhsm.stage.redhat.com`) and send a Check via grpcurl with `x-rh-certauth-cn: /CN=<consumer UUID>`; a 200 from findOwner must produce an allow decision with a System-type `x-rh-identity`. A registered client identity is required; without the `candlepin_admin` grant, RHSM returns 403 and validation is rejected.
+- **Live stage**: run parsec with `./local/parsec-cert-auth-stage.yaml` (mTLS against `https://api.rhsm.stage.redhat.com`) and send a Check via grpcurl with `x-rh-certauth-cn: /CN=<consumer UUID>`; a 200 from findOwner must produce an allow decision with a System-type `x-rh-identity`. A registered client identity is required; without the `api_access` and `candlepin_admin` grants, RHSM returns 403 and validation is rejected.
 
 Key test scenarios:
 - Successful validation with claim extraction (simple CN, compound subject)
