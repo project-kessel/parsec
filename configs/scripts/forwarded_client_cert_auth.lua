@@ -1,22 +1,17 @@
--- Cert auth validator: authenticates certificate credentials against an
--- external back office proxy (BOP) service.
+-- Cert auth validator: authenticates certificate credentials against RHSM.
 --
--- The HTTP client injecting x-rh-clientid and x-rh-apitoken headers is
--- configured at the http_clients level via http_auth.type: headers.
 --
 -- Config values:
---   bop_url                 (required) BOP base URL (e.g., https://bop.api.redhat.com)
+--   rhsm_path               (required) RHSM findOwner path prefix
 --   trust_domain            (required) trust domain for validated results
 --   issuer_host             (required) RHSM host for the issuer URI (e.g., "rhsm.stage.redhat.com", "rhsm.redhat.com")
---   bop_certauth_secret     (required) proxy proof secret for x-rh-insights-certauth-secret header
---   bop_env                 (required) environment value for x-rh-insights-env header (e.g., "stage", "prod")
+-- The HTTP client (including mTLS and base URL) is configured at the
+-- http_clients level and selected by the validator's http_client field.
 
 function validate(input)
-  local bop_url = config.get("bop_url")
+  local rhsm_path = config.get("rhsm_path")
   local trust_domain = config.get("trust_domain")
   local issuer_host = config.get("issuer_host")
-  local bop_certauth_secret = config.get("bop_certauth_secret")
-  local bop_env = config.has("bop_env") and config.get("bop_env") or "stage"
 
   local cn = input.credential.subject
   local cert_issuer = input.credential.issuer
@@ -36,40 +31,38 @@ function validate(input)
     cn_value = cn
   end
 
-  local response, err = http.get(bop_url .. "/v1/auth", {
-    ["x-rh-insights-certauth-secret"] = bop_certauth_secret,
-    ["x-rh-insights-env"] = bop_env,
-    ["x-rh-certauth-cn"] = cn,
-    ["x-rh-certauth-issuer"] = cert_issuer,
+  local response, err = http.get(rhsm_path .. "/" .. url.encode(cn_value) .. "/findOwner", {
+    ["Accept"] = "application/json",
   })
 
   if response == nil then
-    error("BOP service call failed: " .. (err or "unknown error"))
+    error("RHSM service call failed: " .. (err or "unknown error"))
   end
 
   if response.status ~= 200 then
     return nil
   end
 
+  -- rhsm-api wraps findOwner payloads in an APIResponse envelope: {"body":{...}}
   local auth_resp = json.decode(response.body)
-  if auth_resp == nil then
+  if auth_resp == nil or type(auth_resp) ~= "table" or type(auth_resp.body) ~= "table" then
     return nil
   end
 
-  if auth_resp.user == nil then
+  local owner = auth_resp.body
+  if owner.accountNumber == nil and owner.orgId == nil then
     return nil
   end
 
-  local user = auth_resp.user
   local claims = {}
-  if user.account_number ~= nil then
-    claims.account_number = user.account_number
+  if owner.accountNumber ~= nil then
+    claims.account_number = owner.accountNumber
   end
-  if user.org_id ~= nil then
-    claims.org_id = user.org_id
+  if owner.orgId ~= nil then
+    claims.org_id = owner.orgId
   end
-  if user.type ~= nil then
-    claims.cert_type = user.type
+  if owner.type ~= nil then
+    claims.cert_type = owner.type
   end
   claims.cn = cn_value
 
